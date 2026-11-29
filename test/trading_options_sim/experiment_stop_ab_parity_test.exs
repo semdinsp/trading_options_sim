@@ -82,7 +82,7 @@ defmodule TradingOptionsSim.ExperimentStopAbParityTest do
   defp register(arms, compare_from) do
     {:ok, exp} =
       TrackExperiment.create_experiment(%{
-        slug: "stop-ab-parity-#{System.unique_integer([:positive])}",
+        slug: "stop-ab-parity-#{System.unique_integer([:positive])}-experiment",
         title: "Stop-AB parity",
         kind: "paired_ab",
         hypothesis: "parity",

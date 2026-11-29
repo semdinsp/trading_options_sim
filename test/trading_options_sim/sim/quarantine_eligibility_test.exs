@@ -162,7 +162,7 @@ defmodule TradingOptionsSim.Sim.QuarantineEligibilityTest do
 
       {:ok, exp} =
         TrackExperiment.create_experiment(%{
-          slug: "qe-promote-#{System.unique_integer([:positive])}",
+          slug: "qe-promote-#{System.unique_integer([:positive])}-experiment",
           title: "promote",
           kind: "paired_ab",
           arms: [
@@ -435,7 +435,7 @@ defmodule TradingOptionsSim.Sim.QuarantineEligibilityTest do
 
       {:ok, exp} =
         TrackExperiment.create_experiment(%{
-          slug: "qe-protect-#{System.unique_integer([:positive])}",
+          slug: "qe-protect-#{System.unique_integer([:positive])}-experiment",
           title: "protect",
           kind: "paired_ab",
           hypothesis: "h",
