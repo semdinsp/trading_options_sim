@@ -11,7 +11,7 @@ defmodule TradingOptionsSim.MCP.Tools.PreviewExperiment do
   @impl true
   def description do
     """
-    Computes an experiment's readout now without storing it (any status): per-arm session stats, each treatment's paired difference against its control with its bound and decision, group results, health warnings. `until` defaults to today's New York session date, so a session that has closed today is included; pass an earlier date to look back.
+    Computes an experiment's readout now without storing it (any status): per-arm session stats, each treatment's paired difference against its control with its bound and decision, group results, health warnings. `until` defaults to the last closed New York session (today once 16:15 New York has passed, otherwise yesterday), the same window a stored snapshot uses, so a partial session never skews the look; pass a date to look back, or today's date to include the session in progress.
     """
   end
 
@@ -20,7 +20,8 @@ defmodule TradingOptionsSim.MCP.Tools.PreviewExperiment do
 
     field :until, :string,
       required: false,
-      description: "Last session date to include (YYYY-MM-DD; default today, New York)"
+      description:
+        "Last session date to include (YYYY-MM-DD; default the last closed New York session)"
   end
 
   @impl true
@@ -31,7 +32,7 @@ defmodule TradingOptionsSim.MCP.Tools.PreviewExperiment do
       fn ->
         with {:ok, exp} <- Experiments.fetch(params[:experiment]),
              {:ok, until} <-
-               Experiments.parse_date(params[:until], Experiments.today_ny(), "until") do
+               Experiments.parse_date(params[:until], :last_closed, "until") do
           with {:ok, report} <- TrackExperiment.preview(exp, until: until),
                do: {:ok, %{report: report}}
         end

@@ -16,7 +16,6 @@ defmodule TradingOptionsSim.MCP.Experiments do
   alias TradingOptionsSim.MCP.CallGuard
   alias TrackExperiment.Schemas.{Arm, Event, Experiment}
 
-  @session_tz "America/New_York"
   # Readouts scan sim_runs for every arm; give them more than CallGuard's
   # 5 s default so a large grid can still be read over MCP.
   @readout_timeout_ms 30_000
@@ -30,10 +29,6 @@ defmodule TradingOptionsSim.MCP.Experiments do
 
   @doc "The token's subject, recorded as the actor."
   def actor(frame), do: Frame.subject(frame) || "anonymous"
-
-  @doc "Today's New York session date (so readouts include the closed session)."
-  def today_ny,
-    do: DateTime.utc_now() |> DateTime.shift_zone!(@session_tz) |> DateTime.to_date()
 
   @doc "`{:ok, date}`; `{:ok, default}` for nil or an empty string; or an error naming `field`."
   def parse_date(value, default, field \\ "dates")

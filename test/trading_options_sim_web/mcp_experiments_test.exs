@@ -119,6 +119,18 @@ defmodule TradingOptionsSimWeb.MCPExperimentsTest do
              "until" => "2026-12-10"
            }) =~ "pairs"
 
+    # No until: the library's last-closed-session default, like a snapshot.
+    local = DateTime.utc_now() |> DateTime.shift_zone!("America/New_York")
+    today = DateTime.to_date(local)
+
+    last_closed =
+      if Time.compare(DateTime.to_time(local), ~T[16:15:00]) == :lt,
+        do: Date.add(today, -1),
+        else: today
+
+    assert call(raw, session, "preview_experiment", %{"experiment" => "mcp-exp-test"}) =~
+             Date.to_iso8601(last_closed)
+
     assert call(raw, session, "note_experiment", %{
              "experiment" => "mcp-exp-test",
              "message" => "hello"
