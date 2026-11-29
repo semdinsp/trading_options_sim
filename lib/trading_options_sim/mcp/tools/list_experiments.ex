@@ -11,7 +11,7 @@ defmodule TradingOptionsSim.MCP.Tools.ListExperiments do
   @impl true
   def description do
     """
-    Lists experiments (newest first) with their arms and tags. Filter by `status` (draft, running, ready, concluded, aborted), experiment `tag`, `kind` (paired_ab, grid, randomized_split, screen, observational) or `search` (title, slug, hypothesis).
+    Lists experiments (newest first) with their arms, tags and `latest_snapshot` (computed_at, sessions, ready, decision_counts; null before the first snapshot), so what is ready to decide shows without a get per experiment. Filter by `status` (draft, running, ready, concluded, aborted), experiment `tag`, `kind` (paired_ab, grid, randomized_split, screen, observational) or `search` (title, slug, hypothesis).
     """
   end
 
@@ -39,10 +39,12 @@ defmodule TradingOptionsSim.MCP.Tools.ListExperiments do
             v not in [nil, ""],
             do: {k, v}
 
+      experiments = TrackExperiment.list_experiments(filters)
+      latest = TrackExperiment.latest_snapshot_summaries(Enum.map(experiments, & &1.id))
+
       {:ok,
        %{
-         experiments:
-           Enum.map(TrackExperiment.list_experiments(filters), &Experiments.experiment/1)
+         experiments: Enum.map(experiments, &Experiments.experiment(&1, latest: latest[&1.id]))
        }}
     end)
   end

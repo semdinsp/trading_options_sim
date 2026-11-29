@@ -91,19 +91,35 @@ defmodule TradingOptionsSim.Sim.Workers.ExperimentSnapshotWorkerTest do
       ]
     )
 
-    assert :ok = ExperimentSnapshotWorker.perform(%Oban.Job{args: %{"until" => "2026-12-02"}})
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert :ok =
+                 ExperimentSnapshotWorker.perform(%Oban.Job{args: %{"until" => "2026-12-02"}})
+      end)
+
     assert TrackExperiment.latest_snapshot(ok)
     assert TrackExperiment.latest_snapshot(bad) == nil
+    # snapshot_all logs the failure; the run still completes.
+    assert log =~ "esw-bad raised"
   end
 
-  test "a cron job (no args) snapshots through today's New York session" do
+  test "a cron job (no args) uses the library's last-closed-session default" do
     exp = running("esw-default", version("ESW d A"), version("ESW d B"))
     assert :ok = ExperimentSnapshotWorker.perform(%Oban.Job{args: %{}})
 
     snap = TrackExperiment.latest_snapshot(exp)
 
-    assert snap.report["window"]["until"] ==
-             Date.to_iso8601(TradingOptionsSim.MCP.Experiments.today_ny())
+    # Today in New York once 16:15 there has passed (always so at the
+    # 21:15 UTC cron), otherwise yesterday.
+    local = DateTime.utc_now() |> DateTime.shift_zone!("America/New_York")
+    today = DateTime.to_date(local)
+
+    expected =
+      if Time.compare(DateTime.to_time(local), ~T[16:15:00]) == :lt,
+        do: Date.add(today, -1),
+        else: today
+
+    assert snap.report["window"]["until"] == Date.to_iso8601(expected)
   end
 
   test "a malformed until arg is rejected" do
