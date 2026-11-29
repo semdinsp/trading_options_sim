@@ -81,18 +81,9 @@ defmodule TradingOptionsSim.MCP.Tools.DowngradeVersion do
   end
 
   defp not_an_experiment_arm(version_id, "retired") do
-    if TrackExperiment.protected?(version_id) do
-      slugs =
-        version_id
-        |> TrackExperiment.experiments_for_version()
-        |> Enum.map(& &1.experiment)
-        |> Enum.filter(&(&1.status in TrackExperiment.Schemas.Experiment.active_statuses()))
-        |> Enum.map(& &1.slug)
-        |> Enum.uniq()
-
-      {:error, {:experiment_arm, slugs}}
-    else
-      :ok
+    case TrackExperiment.active_experiment_slugs(version_id) do
+      [] -> :ok
+      slugs -> {:error, {:experiment_arm, slugs}}
     end
   end
 

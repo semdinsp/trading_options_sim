@@ -112,7 +112,7 @@ config :trading_options_sim, TradingOptionsSim.Mailer, adapter: Swoosh.Adapters.
 # for the same root cause in their own config.exs).
 config :elixir, :time_zone_database, Tzdata.TimeZoneDatabase
 
-# Experiment tracking (../track_experiment). Arms' results come from
+# Experiment tracking (track_experiment, pinned in mix.exs). Arms' results come from
 # sim_runs through TradingOptionsSim.ExperimentOutcomes.
 config :track_experiment,
   repo: TradingOptionsSim.Repo,
