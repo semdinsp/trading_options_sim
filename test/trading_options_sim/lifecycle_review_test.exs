@@ -225,6 +225,46 @@ defmodule TradingOptionsSim.LifecycleReviewTest do
     assert action_for(LifecycleReview.run(mode: :dry_run), arm).action == :retire
   end
 
+  test "a ready experiment still protects its arms; an aborted one does not" do
+    ready_arm = version_fixture("LCR Ready Arm")
+    add_trades(ready_arm, 30, "-5", {-1, -1}, 15)
+    aborted_arm = version_fixture("LCR Aborted Arm")
+    add_trades(aborted_arm, 30, "-5", {-1, -1}, 15)
+
+    start = fn slug, arm ->
+      control = version_fixture("#{slug} control")
+
+      {:ok, exp} =
+        TrackExperiment.create_experiment(%{
+          slug: slug,
+          title: slug,
+          kind: "paired_ab",
+          arms: [
+            %{label: "A", role: "control", strategy_version_id: control.id},
+            %{label: "B", role: "treatment", control: "A", strategy_version_id: arm.id}
+          ]
+        })
+
+      {:ok, exp} = TrackExperiment.start(exp, actor: "test")
+      exp
+    end
+
+    ready = start.("lcr-ready-#{System.unique_integer([:positive])}", ready_arm)
+    # Set ready directly: reaching the floors through snapshots is the
+    # library's own tested path.
+    {1, _} =
+      Repo.update_all(from(e in TrackExperiment.Schemas.Experiment, where: e.id == ^ready.id),
+        set: [status: "ready"]
+      )
+
+    aborted = start.("lcr-aborted-#{System.unique_integer([:positive])}", aborted_arm)
+    {:ok, _} = TrackExperiment.abort(aborted, "broken", actor: "test")
+
+    actions = LifecycleReview.run(mode: :dry_run)
+    assert action_for(actions, ready_arm) == nil
+    assert action_for(actions, aborted_arm).action == :retire
+  end
+
   test "a failing quarantine version with a profitable regime is forked, then retired by the review" do
     v = version_fixture("LCR Quarantine")
     {:ok, v} = Sim.promote_strategy_version(v, "quarantine")

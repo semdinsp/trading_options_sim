@@ -729,7 +729,8 @@ defmodule TradingOptionsSim.Sim do
   fork.
 
   Never promotes an always-long control (strategy name contains
-  "Control").
+  "Control"), nor an arm of a running or ready `TrackExperiment`
+  experiment (`reject_experiment_arms/1`).
   """
   @spec auto_promote_eligible_discovery_versions() :: {:ok, [StrategyVersion.t()]}
   def auto_promote_eligible_discovery_versions do
@@ -744,6 +745,8 @@ defmodule TradingOptionsSim.Sim do
       |> where([_v, s], not ilike(s.name, "%Control%"))
       |> select([v], v.id)
       |> Repo.all()
+      # An arm's stage stays put while its experiment runs.
+      |> reject_experiment_arms()
 
     eligible_ids =
       discovery_version_ids
