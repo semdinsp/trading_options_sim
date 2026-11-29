@@ -721,14 +721,12 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
         </span>
       </div>
 
-      <%!-- Spacing only when the badge row has badges (links). --%>
-      <div class="has-[a]:mb-3">
-        <.live_component
-          module={TrackExperiment.Web.VersionExperiments}
-          id="version-experiments"
-          version_id={@version.id}
-        />
-      </div>
+      <.live_component
+        module={TrackExperiment.Web.VersionExperiments}
+        id="version-experiments"
+        version_id={@version.id}
+        class="mb-3"
+      />
 
       <div class="flex-1 overflow-y-auto flex flex-col gap-3">
         <.gate_panel :if={@gates} gates={@gates} row={@gate_row} />
