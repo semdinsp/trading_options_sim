@@ -1,0 +1,245 @@
+{
+ "source": "trading_option_sim dev DB, Stop-AB-2026-11-27 arms, closed runs, dumped read-only 2026-11-29",
+ "arms": [
+  {
+   "label": "A",
+   "name": "Slope Momentum Put 45d [Persistent: SPY VWAP] [Entry: Donchian] [Cooldown 30m] [Exit: Donchian Flip] [Stop-AB A: Control SL10/TP20]",
+   "runs": [
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-50.118306200",
+     "exit_at": "2026-11-27T15:13:33.085293Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T14:35:30.304838Z",
+     "risk": "3175.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "12.900027800",
+     "exit_at": "2026-11-27T15:13:33.081215Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T14:35:30.385367Z",
+     "risk": "2222.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-77.095234200",
+     "exit_at": "2026-11-27T16:30:24.984744Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T16:11:36.300201Z",
+     "risk": "2082.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-83.111652400",
+     "exit_at": "2026-11-27T16:30:24.980491Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T16:11:36.499572Z",
+     "risk": "2885.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-73.093236000",
+     "exit_at": "2026-11-27T17:21:03.408896Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T17:04:11.807795Z",
+     "risk": "1981.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-114.109468800",
+     "exit_at": "2026-11-27T17:21:03.405879Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T17:04:11.811466Z",
+     "risk": "2810.00"
+    }
+   ]
+  },
+  {
+   "label": "B",
+   "name": "Slope Momentum Put 45d [Persistent: SPY VWAP] [Entry: Donchian] [Cooldown 30m] [Exit: Donchian Flip] [Stop-AB B: Catastrophe SL50, No TP, Mid-Confirmed]",
+   "runs": [
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-50.118306200",
+     "exit_at": "2026-11-27T15:13:33.085244Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T14:35:30.286714Z",
+     "risk": "3175.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "12.900027800",
+     "exit_at": "2026-11-27T15:13:33.080245Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T14:35:30.355135Z",
+     "risk": "2222.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-77.095234200",
+     "exit_at": "2026-11-27T16:30:24.985982Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T16:11:36.301141Z",
+     "risk": "2082.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-83.111652400",
+     "exit_at": "2026-11-27T16:30:24.980510Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T16:11:36.499741Z",
+     "risk": "2885.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-114.109468800",
+     "exit_at": "2026-11-27T17:21:03.408594Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T17:04:11.807790Z",
+     "risk": "2810.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-73.093236000",
+     "exit_at": "2026-11-27T17:21:03.411377Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T17:04:11.809119Z",
+     "risk": "1981.00"
+    }
+   ]
+  },
+  {
+   "label": "C",
+   "name": "Slope Momentum Put 45d [Persistent: SPY VWAP] [Entry: Donchian] [Cooldown 30m] [Exit: Donchian Flip] [Stop-AB C: Underlying 1.0x 20m ATR, TP20, Mid-Confirmed]",
+   "runs": [
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-50.118306200",
+     "exit_at": "2026-11-27T15:13:33.087999Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T14:35:30.288107Z",
+     "risk": "3175.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "12.900027800",
+     "exit_at": "2026-11-27T15:13:33.086169Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T14:35:30.361693Z",
+     "risk": "2222.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-77.095234200",
+     "exit_at": "2026-11-27T16:30:24.986325Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T16:11:36.301247Z",
+     "risk": "2082.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-83.111652400",
+     "exit_at": "2026-11-27T16:30:24.980888Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T16:11:36.499829Z",
+     "risk": "2885.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-114.109468800",
+     "exit_at": "2026-11-27T17:21:03.409458Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T17:04:11.803874Z",
+     "risk": "2810.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-73.093236000",
+     "exit_at": "2026-11-27T17:21:03.409114Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T17:04:11.819100Z",
+     "risk": "1981.00"
+    }
+   ]
+  },
+  {
+   "label": "D",
+   "name": "Slope Momentum Put 45d [Persistent: SPY VWAP] [Entry: Donchian] [Cooldown 30m] [Exit: Donchian Flip] [Stop-AB D: SL10, No TP, Mid-Confirmed]",
+   "runs": [
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-50.118306200",
+     "exit_at": "2026-11-27T15:13:33.088068Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T14:35:30.286810Z",
+     "risk": "3175.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "12.900027800",
+     "exit_at": "2026-11-27T15:13:33.081181Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T14:35:30.357231Z",
+     "risk": "2222.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-77.095234200",
+     "exit_at": "2026-11-27T16:30:24.983084Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T16:11:36.302488Z",
+     "risk": "2082.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-83.111652400",
+     "exit_at": "2026-11-27T16:30:24.981114Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T16:11:36.498421Z",
+     "risk": "2885.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-114.109468800",
+     "exit_at": "2026-11-27T17:21:03.408645Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T17:04:11.797685Z",
+     "risk": "2810.00"
+    },
+    {
+     "exit_reason": "rule_exit",
+     "pnl": "-73.093236000",
+     "exit_at": "2026-11-27T17:21:03.407082Z",
+     "excluded_reason": null,
+     "is_churn": false,
+     "entry_at": "2026-11-27T17:04:11.818170Z",
+     "risk": "1981.00"
+    }
+   ]
+  }
+ ]
+}
