@@ -465,6 +465,15 @@ defmodule TradingOptionsSimWeb.SettingsLive do
       </section>
 
       <section class="mb-8">
+        <h2 class="font-bold uppercase tracking-wide mb-2">Experiments</h2>
+        <.live_component
+          module={TrackExperiment.Web.ExperimentsCard}
+          id="experiments-card"
+          show_title={false}
+        />
+      </section>
+
+      <section class="mb-8">
         <h2 class="font-bold uppercase tracking-wide mb-2">Strategy Lifecycle</h2>
         <p class="text-sm text-base-content/60 mb-4">
           Retired versions are hidden from the main Strategy Versions list by default. A

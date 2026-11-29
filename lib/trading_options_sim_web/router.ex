@@ -1,5 +1,6 @@
 defmodule TradingOptionsSimWeb.Router do
   use TradingOptionsSimWeb, :router
+  import TrackExperiment.Web.Router
 
   pipeline :browser do
     plug :accepts, ["html"]
@@ -28,6 +29,11 @@ defmodule TradingOptionsSimWeb.Router do
     live "/strategy_versions", StrategyVersionsLive
     live "/strategy_versions/:id", StrategyVersionDetailLive
     live "/system-performance", SystemPerformanceLive
+
+    # TrackExperiment's pages (/experiments, /experiments/learnings,
+    # /experiments/:id). As open as the rest of this UI, which has no
+    # login; mount inside the authenticated live_session if one is added.
+    track_experiment_routes("/experiments")
   end
 
   # Unauthenticated by design (scraper/uptime-check friendly) — see

@@ -118,6 +118,14 @@ config :track_experiment,
   repo: TradingOptionsSim.Repo,
   outcomes: TradingOptionsSim.ExperimentOutcomes
 
+# The library's LiveView pages render inside this app's layout.
+# allow_anonymous (the UI has no login) is set only in dev.exs/test.exs:
+# prod binds every interface, and there the pages refuse to render
+# without a signed-in user rather than offer anonymous Conclude/Abort.
+config :track_experiment, :web,
+  layout: {TradingOptionsSimWeb.Layouts, :app},
+  version_path: "/strategy_versions/:id"
+
 # tzdata polls tzdata.services.spacetime.dev for release updates by default
 # — a background updater racing its own ETS release swap against a
 # concurrent lookup is a known source of transient
