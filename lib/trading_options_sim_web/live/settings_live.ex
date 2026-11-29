@@ -466,11 +466,18 @@ defmodule TradingOptionsSimWeb.SettingsLive do
 
       <section class="mb-8">
         <h2 class="font-bold uppercase tracking-wide mb-2">Experiments</h2>
-        <.live_component
-          module={TrackExperiment.Web.ExperimentsCard}
-          id="experiments-card"
-          show_title={false}
-        />
+        <div class="mb-4">
+          <.live_component
+            module={TrackExperiment.Web.ExperimentsCard}
+            id="experiments-card"
+            show_title={false}
+            show_open_link={false}
+          />
+        </div>
+
+        <.link navigate="/experiments" class="btn btn-primary rounded-none">
+          <.icon name="hero-beaker" class="h-4 w-4" /> Open Experiments
+        </.link>
       </section>
 
       <section class="mb-8">
