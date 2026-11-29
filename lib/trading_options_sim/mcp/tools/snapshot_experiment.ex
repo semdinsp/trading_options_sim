@@ -28,7 +28,6 @@ defmodule TradingOptionsSim.MCP.Tools.SnapshotExperiment do
         with {:ok, exp} <- Experiments.fetch(params[:experiment]),
              {:ok, snap} <-
                TrackExperiment.snapshot(exp,
-                 until: Experiments.last_closed_session_ny(),
                  actor: Experiments.actor(frame)
                ),
              do:

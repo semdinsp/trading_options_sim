@@ -11,7 +11,7 @@ defmodule TradingOptionsSim.MCP.Tools.StartExperiment do
   @impl true
   def description do
     """
-    Starts a draft experiment: checks every treatment has a control, sets compare_from (if unset) to the next New York session, and locks the pre-registration (hypothesis, arms, analysis_spec). After this, record changes with `amend_experiment`; a design change needs a new linked experiment.
+    Starts a draft experiment: checks every treatment has a control, sets compare_from (if unset) to the next New York session, refuses a spec this app's adapter can't compute or an arm whose version is missing, retired or deleted, and locks the pre-registration (hypothesis, arms, analysis_spec). After this, record changes with `amend_experiment`; a design change needs a new linked experiment.
     """
   end
 

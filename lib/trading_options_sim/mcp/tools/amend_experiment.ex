@@ -28,7 +28,6 @@ defmodule TradingOptionsSim.MCP.Tools.AmendExperiment do
       fn ->
         with :ok <- Experiments.check_message(params[:message]),
              {:ok, exp} <- Experiments.fetch(params[:experiment]),
-             :ok <- started(exp),
              {:ok, ev} <-
                TrackExperiment.amend(exp, params[:message], actor: Experiments.actor(frame)),
              do: {:ok, %{event: Experiments.event(ev)}}
@@ -36,11 +35,4 @@ defmodule TradingOptionsSim.MCP.Tools.AmendExperiment do
       write: true
     )
   end
-
-  # An amendment annotates a locked pre-registration: only a running or
-  # ready experiment has one that is still being judged.
-  defp started(%{status: s}) when s in ["running", "ready"], do: :ok
-
-  defp started(%{status: s}),
-    do: {:error, "amend needs a running or ready experiment (it is #{s}); use note_experiment"}
 end

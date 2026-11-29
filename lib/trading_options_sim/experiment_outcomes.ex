@@ -16,7 +16,9 @@ defmodule TradingOptionsSim.ExperimentOutcomes do
   agree with it on a timezone.
 
   Supported metrics: `"r"` on cost basis `"net"`
-  (`realized_pnl_net / risk_at_entry`). Anything else raises.
+  (`realized_pnl_net / risk_at_entry`). `supports?/1` tells the library
+  so, and `TrackExperiment.start/2` refuses any other spec; `runs/3`
+  still raises on one as a backstop.
   """
 
   @behaviour TrackExperiment.Outcomes
@@ -57,6 +59,12 @@ defmodule TradingOptionsSim.ExperimentOutcomes do
   end
 
   @impl true
+  def supports?(%{metric: "r", cost_basis: "net"}), do: :ok
+
+  def supports?(%{metric: metric, cost_basis: basis}),
+    do: {:error, unsupported(metric, basis)}
+
+  @impl true
   def version_states([]), do: %{}
 
   def version_states(version_ids) do
@@ -83,11 +91,14 @@ defmodule TradingOptionsSim.ExperimentOutcomes do
   defp value_fun!(%{metric: "r", cost_basis: "net"}),
     do: fn %{pnl: pnl, risk: risk} -> Decimal.to_float(Decimal.div(pnl, risk)) end
 
-  defp value_fun!(%{metric: metric, cost_basis: basis}) do
-    raise ArgumentError,
-          "TradingOptionsSim.ExperimentOutcomes supports only metric \"r\" on cost_basis " <>
-            "\"net\"; got metric #{inspect(metric)}, cost_basis #{inspect(basis)}"
-  end
+  defp value_fun!(%{metric: metric, cost_basis: basis}),
+    do:
+      raise(ArgumentError, "TradingOptionsSim.ExperimentOutcomes " <> unsupported(metric, basis))
+
+  defp unsupported(metric, basis),
+    do:
+      "supports only metric \"r\" on cost_basis \"net\"; " <>
+        "got metric #{inspect(metric)}, cost_basis #{inspect(basis)}"
 
   # -- window ----------------------------------------------------------------
 

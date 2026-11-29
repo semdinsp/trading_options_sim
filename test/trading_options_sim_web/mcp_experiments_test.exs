@@ -174,14 +174,6 @@ defmodule TradingOptionsSimWeb.MCPExperimentsTest do
     assert Sim.get_strategy_version!(b.id).lifecycle_stage == "retired"
   end
 
-  test "last_closed_session_ny/1 is today only after the close" do
-    alias TradingOptionsSim.MCP.Experiments
-    # 15:00 ET on 2026-12-01 (EST, UTC-5) is before the close.
-    assert Experiments.last_closed_session_ny(~U[2026-12-01 20:00:00Z]) == ~D[2026-11-30]
-    # 16:30 ET is after it.
-    assert Experiments.last_closed_session_ny(~U[2026-12-01 21:30:00Z]) == ~D[2026-12-01]
-  end
-
   test "write tools need mcp:write" do
     {:ok, {raw, _}} = Sim.create_api_token("mcp-exp-reader", ["mcp:read", "strategies:read"])
     session = open_session(raw)
@@ -211,15 +203,29 @@ defmodule TradingOptionsSimWeb.MCPExperimentsTest do
              "compare_from" => "12/01/2026"
            }) =~ "dates must be YYYY-MM-DD"
 
+    # A spec the adapter can't compute is a draft that can't start.
     assert call(raw, session, "create_experiment", %{
              "slug" => "bad-metric",
              "title" => "t",
              "kind" => "paired_ab",
-             "analysis_spec" => %{"metric" => "pnl"}
-           }) =~ "unsupported metric"
+             "analysis_spec" => %{"metric" => "pnl"},
+             "arms" => [
+               %{"label" => "A", "role" => "control", "strategy_version_id" => a.id},
+               %{
+                 "label" => "B",
+                 "role" => "treatment",
+                 "control" => "A",
+                 "strategy_version_id" => b.id
+               }
+             ]
+           }) =~ "draft"
+
+    assert call(raw, session, "start_experiment", %{"experiment" => "bad-metric"}) =~
+             "unsupported_spec"
+
+    assert TrackExperiment.get_experiment!("bad-metric").status == "draft"
 
     assert TrackExperiment.get_experiment("bad-date") == nil
-    assert TrackExperiment.get_experiment("bad-metric") == nil
 
     # A started experiment whose spec the adapter can't compute (registered
     # outside MCP): the readout raises, the tool replies with an error, and
@@ -242,7 +248,7 @@ defmodule TradingOptionsSimWeb.MCPExperimentsTest do
     assert call(raw, session, "preview_experiment", %{"experiment" => "raises"}) =~ "raised"
 
     assert call(raw, session, "amend_experiment", %{"experiment" => "raises", "message" => "x"}) =~
-             "running or ready"
+             "bad_status"
 
     assert call(raw, session, "note_experiment", %{"experiment" => "raises", "message" => ""}) =~
              "message must be"

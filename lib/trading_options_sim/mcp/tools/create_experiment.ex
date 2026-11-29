@@ -43,8 +43,7 @@ defmodule TradingOptionsSim.MCP.Tools.CreateExperiment do
       frame,
       "create_experiment",
       fn ->
-        with :ok <- Experiments.check_spec(params[:analysis_spec]),
-             {:ok, compare_from} <- Experiments.parse_date(params[:compare_from], nil) do
+        with {:ok, compare_from} <- Experiments.parse_date(params[:compare_from], nil) do
           attrs =
             params
             |> Map.take([
