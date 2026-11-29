@@ -50,7 +50,10 @@ defmodule TradingOptionsSimWeb.ExperimentsUiTest do
     {:ok, _view, html} = live(conn, ~p"/experiments/stop-ab-2026-11-27")
     assert html =~ "Stop sizing A/B on 83e0"
 
-    {:ok, _view, _html} = live(conn, ~p"/experiments/learnings")
+    {:ok, _view, html} = live(conn, ~p"/experiments/learnings")
+    assert html =~ ~r/learnings/i
+    assert html =~ ~s(href="/settings")
+    refute html =~ "Stop sizing A/B on 83e0"
   end
 
   test "the Settings page shows the experiments card", %{conn: conn} do
@@ -59,7 +62,9 @@ defmodule TradingOptionsSimWeb.ExperimentsUiTest do
     assert html =~ "Experiments"
     # The card links to the list, a status tab and the learnings page.
     assert has_element?(view, ~s(a[href="/experiments"]))
-    assert has_element?(view, ~s(a[href="/experiments?status=running"]))
+    # The seeded running experiment is counted.
+    assert has_element?(view, ~s(a[href="/experiments?status=running"]), "1")
+    assert has_element?(view, ~s(a[href="/experiments?status=draft"]), "0")
     assert has_element?(view, ~s(a[href="/experiments/learnings"]))
   end
 

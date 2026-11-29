@@ -132,3 +132,10 @@ config :phoenix_live_view,
 
 # Disable swoosh api client as it is only required for production adapters.
 config :swoosh, :api_client, false
+
+# This UI has no login; the dev node binds 127.0.0.1 only. Conclude and
+# abort record actor "ui". See config.exs.
+config :track_experiment, :web,
+  layout: {TradingOptionsSimWeb.Layouts, :app},
+  version_path: "/strategy_versions/:id",
+  allow_anonymous: true
