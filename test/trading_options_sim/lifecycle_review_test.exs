@@ -205,7 +205,7 @@ defmodule TradingOptionsSim.LifecycleReviewTest do
 
     {:ok, exp} =
       TrackExperiment.create_experiment(%{
-        slug: "lcr-protect-#{System.unique_integer([:positive])}-experiment",
+        slug: "lcr-protect-#{System.unique_integer([:positive])}",
         title: "protect",
         kind: "paired_ab",
         hypothesis: "h",
@@ -249,7 +249,7 @@ defmodule TradingOptionsSim.LifecycleReviewTest do
       exp
     end
 
-    ready = start.("lcr-ready-#{System.unique_integer([:positive])}-experiment", ready_arm)
+    ready = start.("lcr-ready-#{System.unique_integer([:positive])}", ready_arm)
     # Set ready directly: reaching the floors through snapshots is the
     # library's own tested path.
     {1, _} =
@@ -257,7 +257,7 @@ defmodule TradingOptionsSim.LifecycleReviewTest do
         set: [status: "ready"]
       )
 
-    aborted = start.("lcr-aborted-#{System.unique_integer([:positive])}-experiment", aborted_arm)
+    aborted = start.("lcr-aborted-#{System.unique_integer([:positive])}", aborted_arm)
     {:ok, _} = TrackExperiment.abort(aborted, "broken", actor: "test")
 
     actions = LifecycleReview.run(mode: :dry_run)
