@@ -3380,7 +3380,8 @@ defmodule TradingOptionsSim.Sim do
   @cron_workers [
     TradingOptionsSim.Sim.Workers.QuarantineEligibilityWorker,
     TradingOptionsSim.Sim.Workers.ContractRollWorker,
-    TradingOptionsSim.Sim.Workers.PerformanceSnapshotWorker
+    TradingOptionsSim.Sim.Workers.PerformanceSnapshotWorker,
+    TradingOptionsSim.Sim.Workers.ExperimentSnapshotWorker
   ]
 
   # Jobs sitting in one of these states are pending/stuck work, not
