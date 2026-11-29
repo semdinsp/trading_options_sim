@@ -15,7 +15,7 @@ defmodule TradingOptionsSim.MCP.Tools.StopAbReport do
   @impl true
   def description do
     """
-    The four Stop-AB-2026-11-27 arms (forks of 83e0: A control SL10/TP20; B SL50 no target; C underlying 1.0 x 20m ATR stop; D SL10 no target; B-D on the mid_confirmed stop trigger), side by side over the sessions every arm traded: mean session R, lcb90_session, the paired per-session difference against A and its lcb90, stop-fire rate, worst run R, quote_fill_share, and each arm's own stop ladder with and without the target. `ready` is true at >= 10 common sessions, the decision rule in each arm's notes. In-sample.
+    The four Stop-AB-2026-11-27 arms (forks of 83e0: A control SL10/TP20; B SL50 no target; C underlying 1.0 x 20m ATR stop; D SL10 no target; B-D on the mid_confirmed stop trigger), side by side over the sessions every arm traded: mean session R, lcb90_session, the paired per-session difference against A and its lcb90, stop-fire rate, worst run R, quote_fill_share, and each arm's own stop ladder with and without the target. `ready` is true at >= 10 common sessions, the decision rule in each arm's notes. In-sample. The same readout is now kept as the tracked experiment `stop-ab-2026-11-27`: prefer `get_experiment` / `preview_experiment` with that slug once it is registered.
     """
   end
 
