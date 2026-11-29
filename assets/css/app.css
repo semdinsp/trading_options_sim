@@ -6,6 +6,7 @@
 @source "../css";
 @source "../js";
 @source "../../lib/trading_options_sim_web";
+@source "../../../track_experiment/lib";
 /* Required for Tailwind to automatically pick up changes in colocated CSS files in dev */
 @source "../../_build/dev/phoenix-colocated/trading_options_sim/*/";
 
