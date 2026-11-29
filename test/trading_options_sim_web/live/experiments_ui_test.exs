@@ -60,8 +60,10 @@ defmodule TradingOptionsSimWeb.ExperimentsUiTest do
     running_experiment()
     {:ok, view, html} = live(conn, ~p"/settings")
     assert html =~ "Experiments"
-    # The card links to the list, a status tab and the learnings page.
-    assert has_element?(view, ~s(a[href="/experiments"]))
+    # One "Open Experiments" link: the host button, not the card's own link.
+    assert has_element?(view, ~s(a.btn.btn-primary[href="/experiments"]), "Open Experiments")
+    refute html =~ "Open experiments →"
+    # The card links to a status tab and the learnings page.
     # The seeded running experiment is counted.
     assert has_element?(view, ~s(a[href="/experiments?status=running"]), "1")
     assert has_element?(view, ~s(a[href="/experiments?status=draft"]), "0")
