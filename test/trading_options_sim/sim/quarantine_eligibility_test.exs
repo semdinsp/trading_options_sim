@@ -391,6 +391,47 @@ defmodule TradingOptionsSim.Sim.QuarantineEligibilityTest do
       assert Sim.get_strategy_version!(version.id).lifecycle_stage == "quarantine"
     end
 
+    test "skips an arm of a running TrackExperiment experiment until it is concluded" do
+      strategy = strategy_fixture()
+      pool = target_pool_fixture()
+      version = version_fixture(strategy, %{target_pool_id: pool.id})
+      {:ok, version} = Sim.promote_strategy_version(version, "quarantine")
+
+      {:ok, version} =
+        version
+        |> Ecto.Changeset.change(quarantine_trading_days: 20)
+        |> TradingOptionsSim.Repo.update()
+
+      traded_on_days_fixture(version)
+      closed_run_fixture(version, Decimal.new("-100.00"))
+      closed_run_fixture(version, Decimal.new("10.00"))
+
+      control = version_fixture(strategy_fixture(), %{target_pool_id: pool.id})
+
+      {:ok, exp} =
+        TrackExperiment.create_experiment(%{
+          slug: "qe-protect-#{System.unique_integer([:positive])}",
+          title: "protect",
+          kind: "paired_ab",
+          hypothesis: "h",
+          arms: [
+            %{label: "A", role: "control", strategy_version_id: control.id},
+            %{label: "B", role: "treatment", control: "A", strategy_version_id: version.id}
+          ]
+        })
+
+      {:ok, exp} = TrackExperiment.start(exp, actor: "test")
+
+      {:ok, []} = Sim.auto_retire_failing_quarantine_versions()
+      assert Sim.get_strategy_version!(version.id).lifecycle_stage == "quarantine"
+
+      {:ok, _} =
+        TrackExperiment.conclude(exp, %{outcome: "dropped", conclusion: "done"}, actor: "test")
+
+      {:ok, retired} = Sim.auto_retire_failing_quarantine_versions()
+      assert Enum.any?(retired, &(&1.id == version.id))
+    end
+
     # The user's rule (2026-10-22): calendar age and quarantine_trading_days
     # aren't enough on their own; the version must have traded on 15 days.
     test "does not retire a failing version that has traded on fewer than 15 distinct days" do

@@ -784,8 +784,10 @@ defmodule TradingOptionsSim.Sim do
   against it.
 
   Never retires a version linked to trading_live, an always-long
-  control (strategy name contains "Control"), or one tagged
-  `"#{@experiment_hold_tag}"` (a running experiment), nor one that has traded on
+  control (strategy name contains "Control"), one tagged
+  `"#{@experiment_hold_tag}"` (a running experiment), or an arm of a
+  running or ready `TrackExperiment` experiment
+  (`TrackExperiment.protected_version_ids/0`), nor one that has traded on
   fewer than `#{@min_trading_days_to_retire}` distinct days in its life
   (`enough_trading_days_to_retire?/1`).
   """
@@ -805,6 +807,9 @@ defmodule TradingOptionsSim.Sim do
       |> where([v], v.id not in subquery(experiment_hold_version_ids()))
       |> select([v], v.id)
       |> Repo.all()
+      # Arms of a running experiment are judged by it, not by this job.
+      # The Experiment-Hold tag above is kept during the transition.
+      |> reject_experiment_arms()
 
     # A failing version that is profitable in one regime is NOT retired
     # here: TradingOptionsSim.LifecycleReview forks it with that regime
@@ -944,6 +949,20 @@ defmodule TradingOptionsSim.Sim do
   @doc "Tag that exempts a version from automatic retirement while an experiment runs."
   @spec experiment_hold_tag() :: String.t()
   def experiment_hold_tag, do: @experiment_hold_tag
+
+  @doc """
+  Drops the ids of versions that are arms of a running or ready
+  `TrackExperiment` experiment (`TrackExperiment.protected_version_ids/0`).
+  Used next to the `#{@experiment_hold_tag}` tag wherever that tag exempts
+  a version.
+  """
+  @spec reject_experiment_arms([Ecto.UUID.t()]) :: [Ecto.UUID.t()]
+  def reject_experiment_arms([]), do: []
+
+  def reject_experiment_arms(ids) do
+    protected = TrackExperiment.protected_version_ids()
+    Enum.reject(ids, &MapSet.member?(protected, &1))
+  end
 
   defp experiment_hold_version_ids do
     from svt in "strategy_version_tags",

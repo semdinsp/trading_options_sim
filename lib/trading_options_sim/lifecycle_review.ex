@@ -42,7 +42,9 @@ defmodule TradingOptionsSim.LifecycleReview do
   always-long controls (the baselines), the `Noise-Baseline` and
   `od:slope-hold` sets the user asked to keep, and anything tagged
   `Experiment-Hold` (`Sim.experiment_hold_tag/0`: the controls and arms
-  of a running experiment). Nothing is deleted.
+  of a running experiment), and every arm of a running or ready
+  `TrackExperiment` experiment (`Sim.reject_experiment_arms/1`). Nothing
+  is deleted.
 
   Mode: `:dry_run` (report only) or `:apply`, from
   `config :trading_options_sim, :lifecycle_review_mode`. Defaults to
@@ -127,6 +129,13 @@ defmodule TradingOptionsSim.LifecycleReview do
             fragment("NOT (array_agg(?) && ?)", t.name, type(^@protected_tags, {:array, :string})),
           select: {v, s.name}
       )
+
+    # Arms of a running TrackExperiment experiment are exempt like the
+    # tags above (which stay during the transition).
+    unprotected =
+      candidates |> Enum.map(fn {v, _} -> v.id end) |> Sim.reject_experiment_arms() |> MapSet.new()
+
+    candidates = Enum.filter(candidates, fn {v, _} -> MapSet.member?(unprotected, v.id) end)
 
     stats = trade_stats(Enum.map(candidates, fn {v, _} -> v.id end))
 

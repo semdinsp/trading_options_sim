@@ -198,6 +198,32 @@ defmodule TradingOptionsSim.LifecycleReviewTest do
     end
   end
 
+  test "an arm of a running TrackExperiment experiment is skipped; once concluded it is not" do
+    arm = version_fixture("LCR Experiment Arm")
+    add_trades(arm, 30, "-5", {-1, -1}, 15)
+    control = version_fixture("LCR Experiment Arm Control")
+
+    {:ok, exp} =
+      TrackExperiment.create_experiment(%{
+        slug: "lcr-protect-#{System.unique_integer([:positive])}",
+        title: "protect",
+        kind: "paired_ab",
+        hypothesis: "h",
+        arms: [
+          %{label: "A", role: "control", strategy_version_id: control.id},
+          %{label: "B", role: "treatment", control: "A", strategy_version_id: arm.id}
+        ]
+      })
+
+    {:ok, exp} = TrackExperiment.start(exp, actor: "test")
+
+    assert action_for(LifecycleReview.run(mode: :dry_run), arm) == nil
+
+    {:ok, _} = TrackExperiment.conclude(exp, %{outcome: "dropped", conclusion: "done"}, actor: "test")
+
+    assert action_for(LifecycleReview.run(mode: :dry_run), arm).action == :retire
+  end
+
   test "a failing quarantine version with a profitable regime is forked, then retired by the review" do
     v = version_fixture("LCR Quarantine")
     {:ok, v} = Sim.promote_strategy_version(v, "quarantine")
