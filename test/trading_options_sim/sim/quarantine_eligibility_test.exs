@@ -153,6 +153,31 @@ defmodule TradingOptionsSim.Sim.QuarantineEligibilityTest do
       assert promoted.lifecycle_stage == "quarantine"
     end
 
+    test "does not promote an arm of a running TrackExperiment experiment" do
+      strategy = strategy_fixture()
+      pool = target_pool_fixture()
+      version = version_fixture(strategy, %{target_pool_id: pool.id})
+      for _ <- 1..20, do: closed_run_fixture(version, Decimal.new("1.00"))
+      control = version_fixture(strategy_fixture(), %{target_pool_id: pool.id})
+
+      {:ok, exp} =
+        TrackExperiment.create_experiment(%{
+          slug: "qe-promote-#{System.unique_integer([:positive])}",
+          title: "promote",
+          kind: "paired_ab",
+          arms: [
+            %{label: "A", role: "control", strategy_version_id: control.id},
+            %{label: "B", role: "treatment", control: "A", strategy_version_id: version.id}
+          ]
+        })
+
+      {:ok, _} = TrackExperiment.start(exp, actor: "test")
+
+      {:ok, promoted} = Sim.auto_promote_eligible_discovery_versions()
+      refute Enum.any?(promoted, &(&1.id == version.id))
+      assert Sim.get_strategy_version!(version.id).lifecycle_stage == "discovery"
+    end
+
     # Deactivating a flat monitor closes its run with no entry
     # (manual_no_entry). Those are not trades and must not pad the
     # closed-run count toward promotion.
@@ -389,6 +414,47 @@ defmodule TradingOptionsSim.Sim.QuarantineEligibilityTest do
 
       {:ok, []} = Sim.auto_retire_failing_quarantine_versions()
       assert Sim.get_strategy_version!(version.id).lifecycle_stage == "quarantine"
+    end
+
+    test "skips an arm of a running TrackExperiment experiment until it is concluded" do
+      strategy = strategy_fixture()
+      pool = target_pool_fixture()
+      version = version_fixture(strategy, %{target_pool_id: pool.id})
+      {:ok, version} = Sim.promote_strategy_version(version, "quarantine")
+
+      {:ok, version} =
+        version
+        |> Ecto.Changeset.change(quarantine_trading_days: 20)
+        |> TradingOptionsSim.Repo.update()
+
+      traded_on_days_fixture(version)
+      closed_run_fixture(version, Decimal.new("-100.00"))
+      closed_run_fixture(version, Decimal.new("10.00"))
+
+      control = version_fixture(strategy_fixture(), %{target_pool_id: pool.id})
+
+      {:ok, exp} =
+        TrackExperiment.create_experiment(%{
+          slug: "qe-protect-#{System.unique_integer([:positive])}",
+          title: "protect",
+          kind: "paired_ab",
+          hypothesis: "h",
+          arms: [
+            %{label: "A", role: "control", strategy_version_id: control.id},
+            %{label: "B", role: "treatment", control: "A", strategy_version_id: version.id}
+          ]
+        })
+
+      {:ok, exp} = TrackExperiment.start(exp, actor: "test")
+
+      {:ok, []} = Sim.auto_retire_failing_quarantine_versions()
+      assert Sim.get_strategy_version!(version.id).lifecycle_stage == "quarantine"
+
+      {:ok, _} =
+        TrackExperiment.conclude(exp, %{outcome: "dropped", conclusion: "done"}, actor: "test")
+
+      {:ok, retired} = Sim.auto_retire_failing_quarantine_versions()
+      assert Enum.any?(retired, &(&1.id == version.id))
     end
 
     # The user's rule (2026-10-22): calendar age and quarantine_trading_days

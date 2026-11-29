@@ -58,6 +58,7 @@ stops matching the app, fix the file in the same PR.
 | ~19:49 | `EodCloser` flattens open positions | 11 min before each exchange's close. Versions with `overnight_hold: true` are exempt. |
 | 20:00 | Market closes (EDT; 21:00 during EST) | |
 | 21:00 | `PerformanceSnapshotWorker` (Oban cron) | Writes one `PerformanceSnapshot` per version with closed runs. Cancels itself if a version that traded got no snapshot. |
+| 21:15 | `ExperimentSnapshotWorker` (Oban cron) | Stores a `TrackExperiment` readout snapshot for every running or ready experiment, through today's New York session. Logs and skips an experiment that fails; never retried. |
 
 **After the clocks change (from 2026-11-01)** the market closes at
 21:00 UTC, the same minute the snapshot runs. The `EodCloser` flatten
@@ -179,6 +180,7 @@ Repo.all(from j in Oban.Job, where: j.inserted_at > ago(36, "hour"),
 
 Expect, all `completed`:
 - yesterday's 21:00 `PerformanceSnapshotWorker`
+- yesterday's 21:15 `ExperimentSnapshotWorker` (its log line gives snapshots written and any that failed)
 - today's 07:00 `QuarantineEligibilityWorker`
 - today's 13:00 `ContractRollWorker` (weekdays; if the routine runs before 13:00, yesterday's). Its log line says how many monitors it rolled and which versions it deactivated.
 
@@ -425,8 +427,10 @@ Promote by hand any **discovery** row from M5 that meets **all** of:
 - **Pool:** a `target_pool_id` (the call returns
   `{:error, :no_target_pool}` otherwise).
 - **Not excluded:** controls (name contains "Control"), `Noise-Baseline`,
-  versions tagged `Experiment-Hold` or that are an arm of an A/B group
-  still running (see the A/B memory), and versions on a noise signal.
+  versions tagged `Experiment-Hold`, arms of a running or ready
+  tracked experiment (`TrackExperiment.protected?(id)`; the MCP
+  `list_experiments` tool lists them), or an arm of an A/B group still
+  running (see the A/B memory), and versions on a noise signal.
   Promoting one arm of an experiment changes how it's judged mid-test.
 - **At most one per strategy per day,** the one with the best net bound,
   and at most 3 a day. If more qualify, list the rest.

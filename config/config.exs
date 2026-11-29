@@ -40,7 +40,11 @@ config :trading_options_sim, Oban,
        # stacked with it — see PerformanceSnapshotWorker's own moduledoc
        # for why "shortly after today's close" and "after yesterday's
        # day is fully done" are different timing requirements.
-       {"0 21 * * *", TradingOptionsSim.Sim.Workers.PerformanceSnapshotWorker}
+       {"0 21 * * *", TradingOptionsSim.Sim.Workers.PerformanceSnapshotWorker},
+       # 21:15 UTC — after the snapshot job above, so the just-closed
+       # session's runs are final. Stores a TrackExperiment readout for
+       # every running or ready experiment.
+       {"15 21 * * *", TradingOptionsSim.Sim.Workers.ExperimentSnapshotWorker}
      ]},
     {Oban.Plugins.Pruner, max_age: 8 * 24 * 60 * 60}
   ]
@@ -107,6 +111,12 @@ config :trading_options_sim, TradingOptionsSim.Mailer, adapter: Swoosh.Adapters.
 # see trading_system/trading_live's own identical fix and incident notes
 # for the same root cause in their own config.exs).
 config :elixir, :time_zone_database, Tzdata.TimeZoneDatabase
+
+# Experiment tracking (../track_experiment). Arms' results come from
+# sim_runs through TradingOptionsSim.ExperimentOutcomes.
+config :track_experiment,
+  repo: TradingOptionsSim.Repo,
+  outcomes: TradingOptionsSim.ExperimentOutcomes
 
 # tzdata polls tzdata.services.spacetime.dev for release updates by default
 # — a background updater racing its own ETS release swap against a
