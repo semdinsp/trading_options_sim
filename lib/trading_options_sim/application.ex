@@ -10,13 +10,6 @@ defmodule TradingOptionsSim.Application do
     # Before any IBKRLive listener can start and look up a con_id.
     TradingOptionsSim.Pricing.OptionContractId.init_slots()
 
-    # track_experiment probes the Outcomes adapter's optional callbacks
-    # (supports?/1, version_states/1) with function_exported?/3, which is
-    # false for a module not yet loaded. In interactive mode (iex -S mix)
-    # that silently skipped start/2's spec check until the first runs/3.
-    # Load it up front; harmless once the library loads it itself.
-    Code.ensure_loaded!(TradingOptionsSim.ExperimentOutcomes)
-
     children =
       [
         TradingOptionsSimWeb.Telemetry,
