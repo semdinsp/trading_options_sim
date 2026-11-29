@@ -140,7 +140,16 @@ defmodule TradingOptionsSimWeb.MCPExperimentsTest do
     assert TrackExperiment.protected?(b.id)
 
     assert call(raw, session, "get_experiment", %{"experiment" => "mcp-exp-test"}) =~ "proposed"
-    assert call(raw, session, "list_experiments", %{"status" => "running"}) =~ "mcp-exp-test"
+    listed = call(raw, session, "list_experiments", %{"status" => "running"})
+    assert listed =~ "mcp-exp-test"
+    assert listed =~ "latest_snapshot"
+    refute listed =~ "decision_counts"
+
+    # After a snapshot, the list carries its summary.
+    assert call(raw, session, "snapshot_experiment", %{"experiment" => "mcp-exp-test"}) =~
+             "sessions"
+
+    assert call(raw, session, "list_experiments", %{"status" => "running"}) =~ "decision_counts"
   end
 
   test "downgrade_version refuses to retire a running experiment's arm" do

@@ -96,14 +96,31 @@ defmodule TradingOptionsSim.Sim.Workers.ExperimentSnapshotWorkerTest do
     assert TrackExperiment.latest_snapshot(bad) == nil
   end
 
-  test "a cron job (no args) snapshots through today's New York session" do
+  test "a cron job (no args) uses the library's last-closed-session default" do
     exp = running("esw-default", version("ESW d A"), version("ESW d B"))
     assert :ok = ExperimentSnapshotWorker.perform(%Oban.Job{args: %{}})
 
     snap = TrackExperiment.latest_snapshot(exp)
 
-    assert snap.report["window"]["until"] ==
-             Date.to_iso8601(TradingOptionsSim.MCP.Experiments.today_ny())
+    # Today in New York once 16:15 there has passed (always so at the
+    # 21:15 UTC cron), otherwise yesterday.
+    local = DateTime.utc_now() |> DateTime.shift_zone!("America/New_York")
+    today = DateTime.to_date(local)
+
+    expected =
+      if Time.compare(DateTime.to_time(local), ~T[16:15:00]) == :lt,
+        do: Date.add(today, -1),
+        else: today
+
+    assert snap.report["window"]["until"] == Date.to_iso8601(expected)
+  end
+
+  test "a concurrent snapshot (:snapshot_in_progress) counts as skipped, not failed" do
+    assert ExperimentSnapshotWorker.tally([
+             {"ok", {:ok, %{}}},
+             {"busy", {:error, :snapshot_in_progress}},
+             {"bad", {:error, {:bad_status, "draft"}}}
+           ]) == %{stored: 1, skipped: ["busy"], failed: [{"bad", {:bad_status, "draft"}}]}
   end
 
   test "a malformed until arg is rejected" do

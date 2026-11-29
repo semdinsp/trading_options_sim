@@ -93,7 +93,12 @@ defmodule TradingOptionsSim.ExperimentOutcomes do
 
   defp value_fun!(%{metric: metric, cost_basis: basis}),
     do:
-      raise(ArgumentError, "TradingOptionsSim.ExperimentOutcomes " <> unsupported(metric, basis))
+      raise(
+        ArgumentError,
+        "TradingOptionsSim.ExperimentOutcomes " <>
+          unsupported(metric, basis) <>
+          " (backstop: TrackExperiment.start/2 checks supports?/1 first)"
+      )
 
   defp unsupported(metric, basis),
     do:
