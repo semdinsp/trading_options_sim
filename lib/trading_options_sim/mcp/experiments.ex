@@ -14,7 +14,6 @@ defmodule TradingOptionsSim.MCP.Experiments do
   alias Anubis.MCP.Error
   alias Anubis.Server.{Frame, Response}
   alias TradingOptionsSim.MCP.CallGuard
-  alias TrackExperiment.Schemas.{Arm, Event, Experiment}
 
   # Readouts scan sim_runs for every arm; give them more than CallGuard's
   # 5 s default so a large grid can still be read over MCP.
@@ -94,75 +93,17 @@ defmodule TradingOptionsSim.MCP.Experiments do
 
   def fetch(_), do: {:error, :experiment_required}
 
-  @doc "A JSON-safe summary of an experiment and its arms."
-  def experiment(%Experiment{} = e) do
-    labels = Map.new(e.arms || [], &{&1.id, &1.label})
+  @doc """
+  A JSON-safe experiment with its arms and tags (`TrackExperiment.Json`).
+  `opts`: `:latest`, a snapshot summary to include as `latest_snapshot`.
+  """
+  def experiment(exp, opts \\ []), do: TrackExperiment.Json.experiment(exp, opts)
 
-    %{
-      id: e.id,
-      slug: e.slug,
-      title: e.title,
-      kind: e.kind,
-      status: e.status,
-      objective: e.objective,
-      hypothesis: e.hypothesis,
-      compare_from: e.compare_from,
-      started_at: e.started_at,
-      ready_at: e.ready_at,
-      concluded_at: e.concluded_at,
-      outcome: e.outcome,
-      conclusion: e.conclusion,
-      learning: e.learning,
-      proposed_outcome: e.proposed_outcome,
-      proposed_conclusion: e.proposed_conclusion,
-      proposed_by: e.proposed_by,
-      notes: e.notes,
-      imported: e.imported,
-      analysis_spec: e.analysis_spec && Map.from_struct(e.analysis_spec),
-      tags: tag_names(e),
-      arms: Enum.map(e.arms || [], &arm(&1, labels))
-    }
-  end
-
-  defp arm(%Arm{} = a, labels) do
-    %{
-      label: a.label,
-      role: a.role,
-      group: a.group,
-      control: labels[a.control_arm_id],
-      strategy_version_id: a.strategy_version_id,
-      change_description: a.change_description
-    }
-  end
-
-  @doc "A JSON-safe event."
-  def event(%Event{} = ev),
-    do: %{kind: ev.kind, actor: ev.actor, message: ev.message, data: ev.data, at: ev.inserted_at}
-
-  defp tag_names(%Experiment{tags: tags}) when is_list(tags), do: Enum.map(tags, & &1.name)
-  defp tag_names(_), do: []
+  @doc "A JSON-safe event (`TrackExperiment.Json`)."
+  def event(ev), do: TrackExperiment.Json.event(ev)
 
   @doc "Round-trips a term through JSON so dates, atoms and tuples are safe to send."
-  def json(term), do: term |> sanitize() |> Jason.encode!() |> Jason.decode!()
-
-  defp sanitize(%Date{} = d), do: Date.to_iso8601(d)
-  defp sanitize(%DateTime{} = d), do: DateTime.to_iso8601(d)
-  defp sanitize(%NaiveDateTime{} = d), do: NaiveDateTime.to_iso8601(d)
-  defp sanitize(%Decimal{} = d), do: Decimal.to_string(d)
-  defp sanitize(%Ecto.Association.NotLoaded{}), do: nil
-  defp sanitize(%MapSet{} = s), do: s |> MapSet.to_list() |> sanitize()
-  defp sanitize(%_{} = s), do: s |> Map.from_struct() |> Map.drop([:__meta__]) |> sanitize()
-
-  defp sanitize(m) when is_map(m),
-    do: Map.new(m, fn {k, v} -> {key(k), sanitize(v)} end)
-
-  defp sanitize(l) when is_list(l), do: Enum.map(l, &sanitize/1)
-  defp sanitize(t) when is_tuple(t), do: t |> Tuple.to_list() |> sanitize()
-  defp sanitize(v), do: v
-
-  defp key(%Date{} = d), do: Date.to_iso8601(d)
-  defp key(k) when is_atom(k) or is_binary(k), do: k
-  defp key(k), do: inspect(k)
+  def json(term), do: term |> TrackExperiment.Json.safe() |> Jason.encode!() |> Jason.decode!()
 
   defp describe(%Ecto.Changeset{} = cs) do
     Ecto.Changeset.traverse_errors(cs, fn {msg, opts} ->

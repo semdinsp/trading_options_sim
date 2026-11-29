@@ -91,9 +91,16 @@ defmodule TradingOptionsSim.Sim.Workers.ExperimentSnapshotWorkerTest do
       ]
     )
 
-    assert :ok = ExperimentSnapshotWorker.perform(%Oban.Job{args: %{"until" => "2026-12-02"}})
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert :ok =
+                 ExperimentSnapshotWorker.perform(%Oban.Job{args: %{"until" => "2026-12-02"}})
+      end)
+
     assert TrackExperiment.latest_snapshot(ok)
     assert TrackExperiment.latest_snapshot(bad) == nil
+    # snapshot_all logs the failure; the run still completes.
+    assert log =~ "esw-bad raised"
   end
 
   test "a cron job (no args) uses the library's last-closed-session default" do
@@ -113,14 +120,6 @@ defmodule TradingOptionsSim.Sim.Workers.ExperimentSnapshotWorkerTest do
         else: today
 
     assert snap.report["window"]["until"] == Date.to_iso8601(expected)
-  end
-
-  test "a concurrent snapshot (:snapshot_in_progress) counts as skipped, not failed" do
-    assert ExperimentSnapshotWorker.tally([
-             {"ok", {:ok, %{}}},
-             {"busy", {:error, :snapshot_in_progress}},
-             {"bad", {:error, {:bad_status, "draft"}}}
-           ]) == %{stored: 1, skipped: ["busy"], failed: [{"bad", {:bad_status, "draft"}}]}
   end
 
   test "a malformed until arg is rejected" do

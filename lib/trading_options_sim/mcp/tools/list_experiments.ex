@@ -44,10 +44,7 @@ defmodule TradingOptionsSim.MCP.Tools.ListExperiments do
 
       {:ok,
        %{
-         experiments:
-           Enum.map(experiments, fn e ->
-             e |> Experiments.experiment() |> Map.put(:latest_snapshot, latest[e.id])
-           end)
+         experiments: Enum.map(experiments, &Experiments.experiment(&1, latest: latest[&1.id]))
        }}
     end)
   end
