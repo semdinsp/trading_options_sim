@@ -219,7 +219,8 @@ defmodule TradingOptionsSim.LifecycleReviewTest do
 
     assert action_for(LifecycleReview.run(mode: :dry_run), arm) == nil
 
-    {:ok, _} = TrackExperiment.conclude(exp, %{outcome: "dropped", conclusion: "done"}, actor: "test")
+    {:ok, _} =
+      TrackExperiment.conclude(exp, %{outcome: "dropped", conclusion: "done"}, actor: "test")
 
     assert action_for(LifecycleReview.run(mode: :dry_run), arm).action == :retire
   end

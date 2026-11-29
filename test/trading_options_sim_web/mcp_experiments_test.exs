@@ -55,7 +55,14 @@ defmodule TradingOptionsSimWeb.MCPExperimentsTest do
   end
 
   test "conclude, abort and import are not exposed" do
-    {:ok, {raw, _}} = Sim.create_api_token("mcp-exp-list", ["mcp:read", "mcp:write", "strategies:read", "runs:read"])
+    {:ok, {raw, _}} =
+      Sim.create_api_token("mcp-exp-list", [
+        "mcp:read",
+        "mcp:write",
+        "strategies:read",
+        "runs:read"
+      ])
+
     session = open_session(raw)
 
     body =

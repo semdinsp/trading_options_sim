@@ -133,7 +133,10 @@ defmodule TradingOptionsSim.LifecycleReview do
     # Arms of a running TrackExperiment experiment are exempt like the
     # tags above (which stay during the transition).
     unprotected =
-      candidates |> Enum.map(fn {v, _} -> v.id end) |> Sim.reject_experiment_arms() |> MapSet.new()
+      candidates
+      |> Enum.map(fn {v, _} -> v.id end)
+      |> Sim.reject_experiment_arms()
+      |> MapSet.new()
 
     candidates = Enum.filter(candidates, fn {v, _} -> MapSet.member?(unprotected, v.id) end)
 

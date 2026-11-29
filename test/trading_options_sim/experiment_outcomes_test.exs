@@ -8,8 +8,15 @@ defmodule TradingOptionsSim.ExperimentOutcomesTest do
   @spec_r %AnalysisSpec{metric: "r", cost_basis: "net"}
 
   defp version(name \\ nil) do
-    {:ok, s} = Sim.create_strategy(%{name: name || "Outcomes #{System.unique_integer([:positive])}"})
-    {:ok, v} = Sim.create_strategy_version(s, %{version: 1, position_sizing: %{"method" => "fixed_qty", "qty" => 1}})
+    {:ok, s} =
+      Sim.create_strategy(%{name: name || "Outcomes #{System.unique_integer([:positive])}"})
+
+    {:ok, v} =
+      Sim.create_strategy_version(s, %{
+        version: 1,
+        position_sizing: %{"method" => "fixed_qty", "qty" => 1}
+      })
+
     v
   end
 
@@ -84,9 +91,16 @@ defmodule TradingOptionsSim.ExperimentOutcomesTest do
 
   test "version_states/1 reports name, stage and flags" do
     v = version("States Strategy")
-    {:ok, v} = v |> Ecto.Changeset.change(activated_at: DateTime.utc_now(:second)) |> Repo.update()
+
+    {:ok, v} =
+      v |> Ecto.Changeset.change(activated_at: DateTime.utc_now(:second)) |> Repo.update()
+
     gone = version()
-    {:ok, _} = gone |> Ecto.Changeset.change(deleted_at: DateTime.utc_now(:second), lifecycle_stage: "retired") |> Repo.update()
+
+    {:ok, _} =
+      gone
+      |> Ecto.Changeset.change(deleted_at: DateTime.utc_now(:second), lifecycle_stage: "retired")
+      |> Repo.update()
 
     states = ExperimentOutcomes.version_states([v.id, gone.id])
 

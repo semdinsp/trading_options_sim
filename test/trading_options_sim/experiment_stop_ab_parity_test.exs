@@ -120,9 +120,14 @@ defmodule TradingOptionsSim.ExperimentStopAbParityTest do
       if row.arm != "A" do
         pair = Map.fetch!(pairs, row.arm)
         assert pair.common_sessions == row.n_common_sessions, "#{row.arm} common"
-        assert close?(pair.paired && pair.paired.mean, row.paired_vs_a_mean), "#{row.arm} paired mean"
-        assert close?(pair.paired && pair.paired.lcb, row.paired_vs_a_lcb90), "#{row.arm} paired lcb"
-        assert (pair.decision != :insufficient) == legacy.ready, "#{row.arm} ready"
+
+        assert close?(pair.paired && pair.paired.mean, row.paired_vs_a_mean),
+               "#{row.arm} paired mean"
+
+        assert close?(pair.paired && pair.paired.lcb, row.paired_vs_a_lcb90),
+               "#{row.arm} paired lcb"
+
+        assert pair.decision != :insufficient == legacy.ready, "#{row.arm} ready"
       end
     end
 
@@ -134,7 +139,11 @@ defmodule TradingOptionsSim.ExperimentStopAbParityTest do
     do: Enum.find(report.arms, &(&1.id == pair.treatment_arm_id)).label
 
   test "seeded arms: preview matches stop_ab_report on every compared field" do
-    arms = for {l, d} <- [{"A", "Control"}, {"B", "Cat"}, {"C", "Und"}, {"D", "NoTP"}], into: %{}, do: {l, arm_version(l, d)}
+    arms =
+      for {l, d} <- [{"A", "Control"}, {"B", "Cat"}, {"C", "Und"}, {"D", "NoTP"}],
+          into: %{},
+          do: {l, arm_version(l, d)}
+
     days = for i <- 0..13, do: Date.add(~D[2026-11-30], i)
     from = hd(days)
 
