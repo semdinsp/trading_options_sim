@@ -430,8 +430,10 @@ defmodule TradingOptionsSim.SimReactivatorTest do
       :ok
     end
 
-    # The test env has no HubClient, so the sweep logs that the hub is
-    # unreachable: enough to show the pass scheduled it.
+    # The test env has no HubClient, so the sweep logs a failed listing:
+    # enough to show the pass scheduled it. Since ib_portfolio 0.1.1 a
+    # missing client returns {:error, :not_connected} ("could not list");
+    # before it, the call exited ("trading_hub unreachable").
     test "a reactivation pass schedules HubLineSweep" do
       Application.put_env(:trading_options_sim, :hub_line_sweep_delay_ms, 0)
 
@@ -445,7 +447,7 @@ defmodule TradingOptionsSim.SimReactivatorTest do
           GenServer.stop(pid)
         end)
 
-      assert log =~ "HubLineSweep: trading_hub unreachable"
+      assert log =~ ~r/HubLineSweep: (could not list trading_hub subscriptions|trading_hub unreachable)/
     end
 
     test ":disabled turns the sweep off" do
