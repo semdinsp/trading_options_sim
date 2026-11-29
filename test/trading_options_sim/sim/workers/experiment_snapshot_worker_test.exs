@@ -96,6 +96,22 @@ defmodule TradingOptionsSim.Sim.Workers.ExperimentSnapshotWorkerTest do
     assert TrackExperiment.latest_snapshot(bad) == nil
   end
 
+  test "a cron job (no args) snapshots through today's New York session" do
+    exp = running("esw-default", version("ESW d A"), version("ESW d B"))
+    assert :ok = ExperimentSnapshotWorker.perform(%Oban.Job{args: %{}})
+
+    snap = TrackExperiment.latest_snapshot(exp)
+
+    assert snap.report["window"]["until"] ==
+             Date.to_iso8601(TradingOptionsSim.MCP.Experiments.today_ny())
+  end
+
+  test "a malformed until arg is rejected" do
+    assert_raise ArgumentError, ~r/until must be YYYY-MM-DD/, fn ->
+      ExperimentSnapshotWorker.perform(%Oban.Job{args: %{"until" => "12/02/2026"}})
+    end
+  end
+
   test "is scheduled after the close and reported by cron_worker_health/0" do
     assert ExperimentSnapshotWorker in Enum.map(Sim.cron_worker_health(), & &1.worker)
 

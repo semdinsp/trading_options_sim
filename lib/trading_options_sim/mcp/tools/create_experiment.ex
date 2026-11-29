@@ -43,7 +43,8 @@ defmodule TradingOptionsSim.MCP.Tools.CreateExperiment do
       frame,
       "create_experiment",
       fn ->
-        with {:ok, compare_from} <- date(params[:compare_from]) do
+        with :ok <- Experiments.check_spec(params[:analysis_spec]),
+             {:ok, compare_from} <- Experiments.parse_date(params[:compare_from], nil) do
           attrs =
             params
             |> Map.take([
@@ -69,15 +70,5 @@ defmodule TradingOptionsSim.MCP.Tools.CreateExperiment do
       end,
       write: true
     )
-  end
-
-  defp date(nil), do: {:ok, nil}
-  defp date(""), do: {:ok, nil}
-
-  defp date(s) when is_binary(s) do
-    case Date.from_iso8601(s) do
-      {:ok, d} -> {:ok, d}
-      _ -> {:error, "dates must be YYYY-MM-DD"}
-    end
   end
 end

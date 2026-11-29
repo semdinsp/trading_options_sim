@@ -26,7 +26,8 @@ defmodule TradingOptionsSim.MCP.Tools.NoteExperiment do
       frame,
       "note_experiment",
       fn ->
-        with {:ok, exp} <- Experiments.fetch(params[:experiment]),
+        with :ok <- Experiments.check_message(params[:message]),
+             {:ok, exp} <- Experiments.fetch(params[:experiment]),
              {:ok, ev} <-
                TrackExperiment.note(exp, params[:message], actor: Experiments.actor(frame)),
              do: {:ok, %{event: Experiments.event(ev)}}

@@ -25,22 +25,18 @@ defmodule TradingOptionsSim.MCP.Tools.PreviewExperiment do
 
   @impl true
   def execute(params, frame) do
-    Experiments.reply(frame, "preview_experiment", fn ->
-      with {:ok, exp} <- Experiments.fetch(params[:experiment]),
-           {:ok, until} <- until(params[:until]) do
-        with {:ok, report} <- TrackExperiment.preview(exp, until: until),
-             do: {:ok, %{report: report}}
-      end
-    end)
-  end
-
-  defp until(nil), do: {:ok, Experiments.today_ny()}
-  defp until(""), do: {:ok, Experiments.today_ny()}
-
-  defp until(s) when is_binary(s) do
-    case Date.from_iso8601(s) do
-      {:ok, d} -> {:ok, d}
-      _ -> {:error, "until must be YYYY-MM-DD"}
-    end
+    Experiments.reply(
+      frame,
+      "preview_experiment",
+      fn ->
+        with {:ok, exp} <- Experiments.fetch(params[:experiment]),
+             {:ok, until} <-
+               Experiments.parse_date(params[:until], Experiments.today_ny(), "until") do
+          with {:ok, report} <- TrackExperiment.preview(exp, until: until),
+               do: {:ok, %{report: report}}
+        end
+      end,
+      timeout_ms: Experiments.readout_timeout_ms()
+    )
   end
 end

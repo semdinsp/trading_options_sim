@@ -86,7 +86,7 @@ defmodule TradingOptionsSimWeb.MCPExperimentsTest do
   test "create, start, preview, note and propose; the actor is the token subject" do
     a = version("MCP Exp A")
     b = version("MCP Exp B")
-    {:ok, {raw, _}} = Sim.create_api_token("mcp-exp-writer", ["mcp:write", "strategies:read"])
+    {:ok, {raw, token}} = Sim.create_api_token("mcp-exp-writer", ["mcp:write", "strategies:read"])
     session = open_session(raw)
 
     body =
@@ -133,11 +133,53 @@ defmodule TradingOptionsSimWeb.MCPExperimentsTest do
     exp = TrackExperiment.get_experiment!("mcp-exp-test")
     assert exp.status == "running"
     assert exp.proposed_outcome == "dropped"
-    assert exp.proposed_by == "mcp-exp-writer" or is_binary(exp.proposed_by)
+    # The actor is the token's subject (its id), never a tool argument.
+    assert exp.proposed_by == token.id
+    assert exp.requested_by == token.id
+    assert Enum.all?(TrackExperiment.list_events(exp), &(&1.actor == token.id))
     assert TrackExperiment.protected?(b.id)
 
     assert call(raw, session, "get_experiment", %{"experiment" => "mcp-exp-test"}) =~ "proposed"
     assert call(raw, session, "list_experiments", %{"status" => "running"}) =~ "mcp-exp-test"
+  end
+
+  test "downgrade_version refuses to retire a running experiment's arm" do
+    a = version("MCP Arm A")
+    b = version("MCP Arm B")
+
+    {:ok, exp} =
+      TrackExperiment.create_experiment(%{
+        slug: "mcp-arm-guard",
+        title: "guard",
+        kind: "paired_ab",
+        arms: [
+          %{label: "A", role: "control", strategy_version_id: a.id},
+          %{label: "B", role: "treatment", control: "A", strategy_version_id: b.id}
+        ]
+      })
+
+    {:ok, exp} = TrackExperiment.start(exp, actor: "test")
+    {:ok, {raw, _}} = Sim.create_api_token("mcp-arm-guard", ["mcp:write"])
+    session = open_session(raw)
+
+    body = call(raw, session, "downgrade_version", %{"version_id" => b.id, "to" => "retired"})
+    assert body =~ "mcp-arm-guard"
+    assert Sim.get_strategy_version!(b.id).lifecycle_stage == "discovery"
+
+    {:ok, _} = TrackExperiment.abort(exp, "done", actor: "test")
+
+    assert call(raw, session, "downgrade_version", %{"version_id" => b.id, "to" => "retired"}) =~
+             "retired"
+
+    assert Sim.get_strategy_version!(b.id).lifecycle_stage == "retired"
+  end
+
+  test "last_closed_session_ny/1 is today only after the close" do
+    alias TradingOptionsSim.MCP.Experiments
+    # 15:00 ET on 2026-12-01 (EST, UTC-5) is before the close.
+    assert Experiments.last_closed_session_ny(~U[2026-12-01 20:00:00Z]) == ~D[2026-11-30]
+    # 16:30 ET is after it.
+    assert Experiments.last_closed_session_ny(~U[2026-12-01 21:30:00Z]) == ~D[2026-12-01]
   end
 
   test "write tools need mcp:write" do
@@ -152,5 +194,60 @@ defmodule TradingOptionsSimWeb.MCPExperimentsTest do
              "insufficient_scope"
 
     assert TrackExperiment.get_experiment("x") == nil
+  end
+
+  test "bad input gets an error reply and the session keeps working" do
+    a = version("MCP Bad A")
+    b = version("MCP Bad B")
+    {:ok, {raw, _}} = Sim.create_api_token("mcp-exp-bad", ["mcp:write", "strategies:read"])
+    session = open_session(raw)
+
+    assert call(raw, session, "get_experiment", %{"experiment" => "no-such-exp"}) =~ "not_found"
+
+    assert call(raw, session, "create_experiment", %{
+             "slug" => "bad-date",
+             "title" => "t",
+             "kind" => "paired_ab",
+             "compare_from" => "12/01/2026"
+           }) =~ "dates must be YYYY-MM-DD"
+
+    assert call(raw, session, "create_experiment", %{
+             "slug" => "bad-metric",
+             "title" => "t",
+             "kind" => "paired_ab",
+             "analysis_spec" => %{"metric" => "pnl"}
+           }) =~ "unsupported metric"
+
+    assert TrackExperiment.get_experiment("bad-date") == nil
+    assert TrackExperiment.get_experiment("bad-metric") == nil
+
+    # A started experiment whose spec the adapter can't compute (registered
+    # outside MCP): the readout raises, the tool replies with an error, and
+    # the same session still answers the next call.
+    {:ok, exp} =
+      TrackExperiment.create_experiment(%{
+        slug: "raises",
+        title: "raises",
+        kind: "paired_ab",
+        analysis_spec: %{metric: "pnl"},
+        arms: [
+          %{label: "A", role: "control", strategy_version_id: a.id},
+          %{label: "B", role: "treatment", control: "A", strategy_version_id: b.id}
+        ]
+      })
+
+    assert call(raw, session, "preview_experiment", %{"experiment" => "raises", "until" => "bad"}) =~
+             "until must be YYYY-MM-DD"
+
+    assert call(raw, session, "preview_experiment", %{"experiment" => "raises"}) =~ "raised"
+
+    assert call(raw, session, "amend_experiment", %{"experiment" => "raises", "message" => "x"}) =~
+             "running or ready"
+
+    assert call(raw, session, "note_experiment", %{"experiment" => "raises", "message" => ""}) =~
+             "message must be"
+
+    assert call(raw, session, "list_experiments", %{}) =~ "raises"
+    assert TrackExperiment.get_experiment!(exp.id).status == "draft"
   end
 end

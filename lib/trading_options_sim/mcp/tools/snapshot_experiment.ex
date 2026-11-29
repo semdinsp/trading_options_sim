@@ -11,7 +11,7 @@ defmodule TradingOptionsSim.MCP.Tools.SnapshotExperiment do
   @impl true
   def description do
     """
-    Computes and STORES a readout snapshot of a running or ready experiment (through today's New York session). The first snapshot that meets the decision floors moves it to ready. Concluded and aborted experiments refuse; use `preview_experiment` instead.
+    Computes and STORES a readout snapshot of a running or ready experiment (through the last New York session that has closed: today after 16:15 ET, otherwise yesterday). The first snapshot that meets the decision floors moves it to ready. Concluded and aborted experiments refuse; use `preview_experiment` instead.
     """
   end
 
@@ -28,7 +28,7 @@ defmodule TradingOptionsSim.MCP.Tools.SnapshotExperiment do
         with {:ok, exp} <- Experiments.fetch(params[:experiment]),
              {:ok, snap} <-
                TrackExperiment.snapshot(exp,
-                 until: Experiments.today_ny(),
+                 until: Experiments.last_closed_session_ny(),
                  actor: Experiments.actor(frame)
                ),
              do:
@@ -40,7 +40,8 @@ defmodule TradingOptionsSim.MCP.Tools.SnapshotExperiment do
                   report: snap.report
                 }}
       end,
-      write: true
+      write: true,
+      timeout_ms: Experiments.readout_timeout_ms()
     )
   end
 end

@@ -17,12 +17,14 @@ defmodule TradingOptionsSim.Sim.Workers.ExperimentSnapshotWorker do
 
   require Logger
 
-  @session_tz "America/New_York"
-
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
     until = until(args)
-    experiments = TrackExperiment.list_experiments(status: ["running", "ready"])
+
+    experiments =
+      TrackExperiment.list_experiments(
+        status: TrackExperiment.Schemas.Experiment.active_statuses()
+      )
 
     results = Enum.map(experiments, &{&1.slug, snapshot(&1, until)})
     failed = for {slug, {:error, reason}} <- results, do: {slug, reason}
@@ -50,8 +52,18 @@ defmodule TradingOptionsSim.Sim.Workers.ExperimentSnapshotWorker do
       {:error, {:raised, Exception.message(e)}}
   end
 
-  defp until(%{"until" => iso}) when is_binary(iso), do: Date.from_iso8601!(iso)
+  # Cron jobs carry no args: today's New York session, which has closed
+  # by 21:15 UTC in both EDT and EST. A manual job may pass "until".
+  defp until(%{"until" => iso}) when is_binary(iso) do
+    case Date.from_iso8601(iso) do
+      {:ok, d} ->
+        d
 
-  defp until(_),
-    do: DateTime.utc_now() |> DateTime.shift_zone!(@session_tz) |> DateTime.to_date()
+      _ ->
+        raise ArgumentError,
+              "ExperimentSnapshotWorker: until must be YYYY-MM-DD, got #{inspect(iso)}"
+    end
+  end
+
+  defp until(_), do: TradingOptionsSim.MCP.Experiments.today_ny()
 end

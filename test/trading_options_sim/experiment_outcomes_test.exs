@@ -77,6 +77,22 @@ defmodule TradingOptionsSim.ExperimentOutcomesTest do
     assert [%{entry_at: ~U[2026-12-02 01:00:00.000000Z]}] = runs
   end
 
+  test "runs/3 bounds on exit_at when the spec dates sessions by exit" do
+    v = version()
+    # Entered long before the window, exited inside it.
+    run(v, ~U[2026-11-20 15:00:00.000000Z], %{exit_at: ~U[2026-12-01 15:00:00.000000Z]})
+    # Entered inside the window, exited long after it.
+    run(v, ~U[2026-12-01 15:00:00.000000Z], %{exit_at: ~U[2026-12-20 15:00:00.000000Z]})
+
+    spec = %AnalysisSpec{metric: "r", cost_basis: "net", session_date_from: :exit}
+
+    assert [%{exit_at: ~U[2026-12-01 15:00:00.000000Z]}] =
+             ExperimentOutcomes.runs([v.id], spec, %{
+               "compare_from" => ~D[2026-12-01],
+               "until" => ~D[2026-12-01]
+             })
+  end
+
   test "runs/3 raises on an unsupported metric or cost basis" do
     v = version()
 
