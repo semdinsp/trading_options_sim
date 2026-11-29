@@ -42,7 +42,19 @@ defmodule TradingOptionsSim.Sim.Workers.ExperimentSnapshotWorker do
         "#{length(failed)} failed#{if failed != [], do: ": " <> inspect(failed), else: ""}"
     )
 
+    refresh_live_improvements()
     :ok
+  end
+
+  # Warm the Live improvements cache so the navbar marker reflects
+  # tonight's sessions without anyone opening Active first.
+  defp refresh_live_improvements do
+    TradingOptionsSim.LiveImprovements.refresh()
+  rescue
+    e ->
+      Logger.warning(
+        "ExperimentSnapshotWorker: live improvements refresh raised: #{Exception.message(e)}"
+      )
   end
 
   defp until_opts(%{"until" => iso}) when is_binary(iso) do

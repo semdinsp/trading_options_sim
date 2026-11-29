@@ -36,6 +36,8 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
   use TradingOptionsSimWeb, :live_view
 
   alias TradingOptionsSim.Combo
+  alias TradingOptionsSim.LiveImprovements
+  alias TradingOptionsSimWeb.LiveImprovementsComponents
   alias TradingOptionsSim.ContractMonitor
   alias TradingOptionsSim.CandidateGates
   alias TradingOptionsSim.Sim
@@ -54,8 +56,22 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
      socket
      |> assign(:editing_notes?, false)
      |> assign(:all_tags, Sim.list_tags())
-     |> load_version(id)}
+     |> load_version(id)
+     |> assign_live_improvements()}
   end
+
+  # Only a version trading_live runs now has improvement candidates;
+  # computed off the mount path (LiveImprovements caches it for 15 min).
+  defp assign_live_improvements(
+         %{assigns: %{version: %{live_strategy_active: true, id: id}}} = socket
+       ),
+       do:
+         assign_async(socket, :live_improvements, fn ->
+           {:ok, %{live_improvements: LiveImprovements.for_version(id)}}
+         end)
+
+  defp assign_live_improvements(socket),
+    do: assign(socket, :live_improvements, Phoenix.LiveView.AsyncResult.ok(nil))
 
   @impl true
   def handle_info(:refresh, %{assigns: %{editing_notes?: true}} = socket) do
@@ -727,6 +743,10 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
         version_id={@version.id}
         class="mb-3"
       />
+
+      <.async_result :let={entry} assign={@live_improvements}>
+        <LiveImprovementsComponents.panel :if={entry} entries={[entry]} limit={20} />
+      </.async_result>
 
       <div class="flex-1 overflow-y-auto flex flex-col gap-3">
         <.gate_panel :if={@gates} gates={@gates} row={@gate_row} />

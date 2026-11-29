@@ -58,7 +58,7 @@ stops matching the app, fix the file in the same PR.
 | ~19:49 | `EodCloser` flattens open positions | 11 min before each exchange's close. Versions with `overnight_hold: true` are exempt. |
 | 20:00 | Market closes (EDT; 21:00 during EST) | |
 | 21:00 | `PerformanceSnapshotWorker` (Oban cron) | Writes one `PerformanceSnapshot` per version with closed runs. Cancels itself if a version that traded got no snapshot. |
-| 21:15 | `ExperimentSnapshotWorker` (Oban cron) | Stores a `TrackExperiment` readout snapshot for every running or ready experiment, through today's New York session. Logs and skips an experiment that fails; never retried. |
+| 21:15 | `ExperimentSnapshotWorker` (Oban cron) | Stores a `TrackExperiment` readout snapshot for every running or ready experiment, through the last closed New York session (`TrackExperiment.snapshot_all/1`). Logs and skips an experiment that fails; never retried. Then refreshes `LiveImprovements` (the Active page panel and the navbar "Live ↑N" marker). |
 
 **After the clocks change (from 2026-11-01)** the market closes at
 21:00 UTC, the same minute the snapshot runs. The `EodCloser` flatten
@@ -983,6 +983,25 @@ For each version created in M6, M6b or M6c:
 A fork that never entered because one of its signals never arrived is a
 setup problem, not a result.
 
+### C4b — Live improvements
+
+```elixir
+for e <- TradingOptionsSim.LiveImprovements.refresh().live,
+    f <- e.forks, f.decision in [:adopt, :extend],
+    do: {e.version.name, f.change, f.id, f.sessions, f.mean, f.lcb, f.decision}
+```
+
+For each version trading_live runs now, the forks that trade the same
+pool, direction and right, compared with it on the same sessions since
+each fork was created (net R per session, p90 lower bound, ≥ 10
+sessions; sessions only one of them traded count as 0). This is the
+Active page's "Live improvements" panel.
+
+- Report every `:adopt` fork: live version, change, sessions, Δ R per
+  session and lower bound. Moving it into trading_live is the user's
+  call, made there; never change a live link from here.
+- Mention `:extend` forks with ≥ 15 sessions as "close".
+
 ### C5 — Close summary
 
 Report:
@@ -995,6 +1014,8 @@ Report:
   - whether C2 was needed;
   - pending/failed jobs (C3).
 - **This morning's forks:** how each one did (C4).
+- **Live improvements:** every fork that beats a live version (C4b), or
+  "none".
 - **Tomorrow:** anything the open routine should check first.
 
 Two things happen at tomorrow's 07:00 job, not tonight: quarantine day

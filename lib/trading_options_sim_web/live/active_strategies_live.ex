@@ -66,6 +66,8 @@ defmodule TradingOptionsSimWeb.ActiveStrategiesLive do
   alias TradingOptionsSimWeb.StrategySearch
 
   alias TradingOptionsSim.ContractMonitor
+  alias TradingOptionsSim.LiveImprovements
+  alias TradingOptionsSimWeb.LiveImprovementsComponents
   alias TradingOptionsSim.ExchangeSessionCache
   alias TradingOptionsSim.Sim
   alias TradingOptionsSim.SimActivator
@@ -88,7 +90,10 @@ defmodule TradingOptionsSimWeb.ActiveStrategiesLive do
      socket
      |> assign(:page_title, "Active Strategies")
      |> assign(:search, "")
-     |> assign(:stage_filter, nil)}
+     |> assign(:stage_filter, nil)
+     |> assign_async(:live_improvements, fn ->
+       {:ok, %{live_improvements: LiveImprovements.summary().live}}
+     end)}
   end
 
   @impl true
@@ -332,6 +337,18 @@ defmodule TradingOptionsSimWeb.ActiveStrategiesLive do
           </.link>
         </div>
       </div>
+
+      <.async_result :let={entries} assign={@live_improvements}>
+        <:loading>
+          <p class="mb-6 font-data text-xs uppercase tracking-wide text-base-content/40">
+            Comparing live versions with their forks…
+          </p>
+        </:loading>
+        <:failed>
+          <p class="mb-6 text-xs text-base-content/40">Live improvements unavailable right now.</p>
+        </:failed>
+        <LiveImprovementsComponents.panel entries={entries} />
+      </.async_result>
 
       <div :if={@active_versions == []} class="border border-base-300 p-8 text-center">
         <p class="font-data text-sm uppercase tracking-wide text-base-content/40">
