@@ -64,6 +64,11 @@ defmodule TradingOptionsSimWeb.Layouts do
 
       <div class="navbar-end">
         <ul class="menu menu-horizontal px-1 gap-1 font-data text-xs uppercase tracking-wider">
+          <li :if={TradingOptionsSim.LiveImprovements.adopt_count() > 0}>
+            <TradingOptionsSimWeb.LiveImprovementsComponents.navbar_marker count={
+              TradingOptionsSim.LiveImprovements.adopt_count()
+            } />
+          </li>
           <li>
             <a
               href="/active_strategies"
