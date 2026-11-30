@@ -299,6 +299,51 @@ defmodule TradingOptionsSim.SimTest do
       refute is_nil(unlinked.live_linked_at)
     end
 
+    test "moves a test_portfolio version back to quarantine and tags it retired-live" do
+      strategy = strategy_fixture()
+      pool = target_pool_fixture()
+      version = version_fixture(strategy, %{target_pool_id: pool.id})
+      {:ok, version} = Sim.promote_strategy_version(version, "quarantine")
+      {:ok, version} = Sim.promote_strategy_version(version, "test_portfolio")
+      {:ok, version} = Sim.add_tag_to_strategy_version_by_name(version, "keep-me")
+      {:ok, version} = Sim.link_live_strategy(version, "trading_live", Ecto.UUID.generate())
+
+      assert {:ok, unlinked} = Sim.unlink_live_strategy(version)
+      assert unlinked.lifecycle_stage == "quarantine"
+      tag_names = Enum.map(unlinked.tags, & &1.name)
+      assert Sim.retired_live_tag() in tag_names
+      assert "keep-me" in tag_names
+      # Still linked as history, which is what keeps the auto-retire jobs off it.
+      refute is_nil(unlinked.live_strategy_id)
+    end
+
+    test "tags a version that is already in quarantine without changing its stage" do
+      strategy = strategy_fixture()
+      pool = target_pool_fixture()
+      version = version_fixture(strategy, %{target_pool_id: pool.id})
+      {:ok, version} = Sim.promote_strategy_version(version, "quarantine")
+      {:ok, version} = Sim.promote_strategy_version(version, "test_portfolio")
+      {:ok, version} = Sim.link_live_strategy(version, "trading_live", Ecto.UUID.generate())
+      {:ok, version} = Sim.downgrade_strategy_version(version, "quarantine")
+
+      assert {:ok, unlinked} = Sim.unlink_live_strategy(version)
+      assert unlinked.lifecycle_stage == "quarantine"
+      assert Sim.retired_live_tag() in Enum.map(unlinked.tags, & &1.name)
+    end
+
+    test "does not deactivate the version, so it keeps paper trading" do
+      strategy = strategy_fixture()
+      pool = target_pool_fixture()
+      version = version_fixture(strategy, %{target_pool_id: pool.id})
+      {:ok, version} = Sim.promote_strategy_version(version, "quarantine")
+      {:ok, version} = Sim.promote_strategy_version(version, "test_portfolio")
+      {:ok, version} = Sim.link_live_strategy(version, "trading_live", Ecto.UUID.generate())
+
+      assert {:ok, unlinked} = Sim.unlink_live_strategy(version)
+      assert unlinked.activated_at == version.activated_at
+      assert unlinked.deactivated_at == version.deactivated_at
+    end
+
     test "fails when not currently linked" do
       strategy = strategy_fixture()
       version = version_fixture(strategy)

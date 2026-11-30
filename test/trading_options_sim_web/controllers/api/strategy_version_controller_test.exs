@@ -594,6 +594,9 @@ defmodule TradingOptionsSimWeb.Api.StrategyVersionControllerTest do
 
       body = json_response(conn, 200)
       assert body["strategy_version"]["live_strategy_active"] == false
+      assert body["strategy_version"]["lifecycle_stage"] == "quarantine"
+
+      assert Sim.retired_live_tag() in Enum.map(body["strategy_version"]["tags"], & &1["name"])
     end
 
     test "422s when not currently linked", %{conn: conn} do
