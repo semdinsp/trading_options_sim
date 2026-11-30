@@ -605,6 +605,8 @@ defmodule TradingOptionsSim.Sim do
 
   defp linked_at(%StrategyVersion{}, _app, _id), do: DateTime.utc_now()
 
+  @retired_live_tag "retired-live"
+
   @doc """
   Unlinks `version` from whichever `live_strategy_app` it was linked to
   — called when that app kills/deletes/unpromotes the strategy it was
@@ -612,6 +614,14 @@ defmodule TradingOptionsSim.Sim do
   already `false`. Leaves `live_strategy_app`/`live_strategy_id`/
   `live_linked_at` in place as history — see
   `StrategyVersion.unlink_live_strategy_changeset/2`'s own doc.
+
+  The live app retiring a strategy also ends its time in the test
+  portfolio here: a `test_portfolio` version goes back to `quarantine`,
+  and every unlinked version is tagged `"#{@retired_live_tag}"`. It keeps
+  paper trading so its results after retirement can be followed (from
+  `live_unlinked_at`). The automatic retirement jobs skip any version
+  with a `live_strategy_id`, which unlinking keeps, so it is not retired
+  for losing. All three changes commit together or not at all.
   """
   @spec unlink_live_strategy(StrategyVersion.t()) ::
           {:ok, StrategyVersion.t()} | {:error, :not_linked} | {:error, Ecto.Changeset.t()}
@@ -620,13 +630,31 @@ defmodule TradingOptionsSim.Sim do
   end
 
   def unlink_live_strategy(%StrategyVersion{} = version) do
-    version
-    |> StrategyVersion.unlink_live_strategy_changeset(%{
-      "live_strategy_active" => false,
-      "live_unlinked_at" => DateTime.utc_now()
-    })
-    |> Repo.update()
+    Repo.transaction(fn ->
+      with {:ok, unlinked} <-
+             version
+             |> StrategyVersion.unlink_live_strategy_changeset(%{
+               "live_strategy_active" => false,
+               "live_unlinked_at" => DateTime.utc_now()
+             })
+             |> Repo.update(),
+           {:ok, demoted} <- demote_after_live_retirement(unlinked),
+           {:ok, _tagged} <- add_tag_to_strategy_version_by_name(demoted, @retired_live_tag) do
+        get_strategy_version!(demoted.id)
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
   end
+
+  defp demote_after_live_retirement(%StrategyVersion{lifecycle_stage: "test_portfolio"} = v),
+    do: downgrade_strategy_version(v, "quarantine")
+
+  defp demote_after_live_retirement(%StrategyVersion{} = v), do: {:ok, v}
+
+  @doc "Tag put on a version when the live app retires (unlinks) the strategy built from it."
+  @spec retired_live_tag() :: String.t()
+  def retired_live_tag, do: @retired_live_tag
 
   # --- Quarantine eligibility (§2, "Difference from trading_system") --------
 
