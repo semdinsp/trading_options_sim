@@ -1,5 +1,12 @@
 # Options exit test (pre-registration)
 
+> **Historical, read-only.** This record is from before track_experiment.
+> Experiments are now registered and read out in track_experiment (the
+> `/experiments` pages; see the `track-experiment` skill). Don't use this
+> file as a template, and don't add new experiments under `docs/experiments/`.
+> If the user asks for it, this one can be brought in with
+> `TrackExperiment.import_experiment/1` through the UI.
+
 Experiment tag `Options-Exit-Test-2026-10-27`. Written 2026-10-26, after
 the close and before any fork existed. Requested by trading_system after
 its own exit test (tag `exit-test-2026-10-02`, read out 2026-10-26). There,
