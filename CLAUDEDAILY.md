@@ -351,8 +351,15 @@ Compare each family against its control (the "Control: Always-Long …"
 version on the same pool). A strategy that doesn't beat buying the
 option and holding it has no edge, however it ranks.
 
-For A/B groups (tags like `TP-SL`, `Micro-Filter-AB`, `Vol-AB`),
-compare only runs from the group's start date onward.
+Experiments are judged in track_experiment, never from tags, notes or
+memory. Read each one's latest snapshot (the `/experiments` pages, or the
+MCP `list_experiments` / `snapshot_experiment` tools). It compares each
+treatment with its own control, session by session, from the
+experiment's `compare_from`. See the `track-experiment` skill.
+
+*Legacy:* tag-tracked A/B groups from before track_experiment (tags like
+`TP-SL`, `Micro-Filter-AB`, `Vol-AB`) that are still running are compared
+only on runs from the group's start date onward.
 
 ### M5b — Weekly risk-control review (first trading day of the week)
 
@@ -396,8 +403,13 @@ them.
               count(r.id), sum(r.realized_pnl_net)})
    ```
 
-2. **The A/B groups built to answer this,** each against its parent and
-   only from its compare-from date:
+2. **The experiments built to answer this.** Read the latest snapshot
+   of each running or ready risk-control experiment in track_experiment,
+   e.g. `stop-ab-2026-11-27`. A new risk-control test is registered as an
+   experiment before its arms trade (see the `track-experiment` skill).
+   *Legacy* tag-tracked groups from before track_experiment, while
+   their arms still trade, each compared against its parent and only
+   from its compare-from date:
    - `Exit-Var`: SL10/TP15, SL8/TP25, Ratchet 15/8 and new exit rules;
    - `RC-Added`: SL10/TP20 vs. the same strategy with none;
    - `Vol-AB`: volatility_multiple vs. fixed percent;
@@ -429,8 +441,9 @@ Promote by hand any **discovery** row from M5 that meets **all** of:
 - **Not excluded:** controls (name contains "Control"), `Noise-Baseline`,
   versions tagged `Experiment-Hold`, arms of a running or ready
   tracked experiment (`TrackExperiment.protected?(id)`; the MCP
-  `list_experiments` tool lists them), or an arm of an A/B group still
-  running (see the A/B memory), and versions on a noise signal.
+  `list_experiments` tool lists them), an arm of a *legacy* tag-tracked
+  A/B group still running (see the A/B memory; legacy groups only, new
+  experiments are in track_experiment), and versions on a noise signal.
   Promoting one arm of an experiment changes how it's judged mid-test.
 - **At most one per strategy per day,** the one with the best net bound,
   and at most 3 a day. If more qualify, list the rest.
@@ -724,32 +737,49 @@ tighter-book contract or a different pool.
   persistent parent: the test is whether it beats taking a random half
   of the parent's trades. Never use one as the sole entry trigger.
 
-**Notes and tags (the only memory between runs):**
+**Register the forks as an experiment (the system of record):**
+A fork exists to be compared with its control, so each day's forks are
+registered with track_experiment before they trade. Follow the
+`track-experiment` skill:
+- Run `preview_experiment`, then `create_experiment`, then
+  `start_experiment`, typically as one `paired_ab` per batch, e.g. slug
+  `options-forks-<YYYY-MM-DD>`.
+- Each fork is a treatment that names its real control, and the control
+  is an arm too.
+- The decision rule goes in `analysis_spec`. Use `empty_session: "zero"`
+  for a filter or gate, and `min_sessions` 10.
+- `compare_from` defaults to the next session, so activating the forks
+  straight away is fine.
+
+Results come from the experiment's snapshots, not from notes, tags or
+memory.
+
+**Notes and tags (labels for people, not the experiment):**
 - **Notes:** start with "Fork of <uuid> (<name>)." Then give:
   - the hypothesis;
   - the one change made;
   - the expected edge against the ~0.4% round-trip cost;
   - which control it has to beat;
-  - the decision rule, written before it trades: judged at ≥ 10
-    sessions on the mid and net per-session bounds against that
-    control;
+  - the experiment slug it is registered under;
   - any signal caveats.
 
   Write it so it still makes sense in 90 days. Don't edit the
-  hypothesis or the rule once it trades; fork instead.
+  hypothesis once it trades; fork instead. The decision rule lives in
+  the experiment's `analysis_spec`, which is locked once it starts.
 - **Tags:**
   - always a batch tag, `options-discovery-<YYYY-MM-DD>`;
   - a family tag;
-  - an A/B tag when the fork is part of an experiment, plus
-    `<tag>-parent` on the parent.
-- New experiment groups also go in the user's A/B experiments memory,
-  with their compare-from date (normally the next trading day).
+  - an A/B tag plus `<tag>-parent` on the parent may stay as a label,
+    but it no longer defines the experiment.
+- Don't record new experiment groups in the A/B experiments memory. That
+  memory covers only legacy groups from before track_experiment.
 
 ### M6c — New ideas (every morning)
 
 **This step writes.** Forks only explore around what already exists.
 Create **2–5 new strategies a day** that aren't forks, under M6's rules
-(risk controls, notes with a decision rule, tags, immediate activation).
+(risk controls, notes, tags, immediate activation, and registration
+with track_experiment against the control each one has to beat).
 Good sources, best first:
 
 1. **Carry what works to a new place.** A shortlist or near-miss idea
@@ -859,13 +889,19 @@ if nothing qualifies. Never build to fill a quota.
   `Lit-Review-<YYYY-MM-DD>`; on a fork's parent,
   `Lit-Review-<YYYY-MM-DD>-parent`.
 - **Activate immediately** and check that `activate` returned no
-  `unsubscribed_symbols`. Record the group and its compare-from date in
-  the user's A/B experiments memory.
+  `unsubscribed_symbols`.
+- **Register the group** with track_experiment before it trades, as one
+  experiment (slug `lit-review-<YYYY-MM-DD>`). Each new version is a
+  treatment against the version or control it has to beat, and that
+  version or control is an arm too. See the `track-experiment` skill.
+  Don't record it in the A/B experiments memory.
 
-**5. Follow up the previous review.** List the last two `Lit-Review-*`
-groups and give each version's trades and per-session net against its
-comparison. Don't judge anything on fewer than ~10 sessions; say
-"too early" instead.
+**5. Follow up the previous review.** Read the latest snapshot of the
+last two `lit-review-*` experiments: per-pair readouts against each
+version's comparison, with sessions and decision. Groups from before
+track_experiment have only `Lit-Review-*` tags; give each version's
+trades and per-session net against its comparison by hand. Don't judge
+anything on fewer than ~10 sessions; say "too early" instead.
 
 ### M7 — Morning summary
 
@@ -892,7 +928,8 @@ Report, briefly:
 - **New ideas (M6c):** name, source and the control it has to beat.
 - **Weekly risk-control review (M5b, first trading day of the week):**
   - fire rates and net per trade by setting;
-  - the A/B results;
+  - the experiment readouts (track_experiment snapshots; legacy tag
+    groups by hand);
   - versions newly tagged `NO Risk Controls`;
   - the recommended defaults.
 - **Literature review (M6b, Mondays and Wednesdays):**
