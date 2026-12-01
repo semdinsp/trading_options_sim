@@ -77,7 +77,7 @@ defmodule TradingOptionsSim.MixProject do
       {:trading_contract, git: "https://github.com/semdinsp/trading_contract.git", tag: "v0.2.1"},
       {:ib_portfolio, path: "../ib_portfolio"},
       {:trading_core, path: "../trading_core"},
-      {:track_experiment, git: "https://github.com/semdinsp/track_experiment.git", tag: "v0.3.3"},
+      {:track_experiment, git: "https://github.com/semdinsp/track_experiment.git", tag: "v0.3.4"},
       {:uuidv7, "~> 1.0"},
       {:anubis_mcp, "~> 2.0"},
       {:oban, "~> 2.23"},
