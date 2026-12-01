@@ -94,6 +94,9 @@ defmodule TradingOptionsSim.ComboMonitor do
     entry_delay_minutes: 0,
     entry_confirm_seconds: 0,
     reentry_cooldown_seconds: 0,
+    # See ContractMonitor.exit_guard_blocks?/2.
+    skip_entry_when_exit_true: true,
+    entries_skipped_exit_true: 0,
     entry_true_since: nil,
     last_exit_at: nil,
     last_snapshot: %{},
@@ -223,6 +226,7 @@ defmodule TradingOptionsSim.ComboMonitor do
       entry_confirm_seconds: ContractMonitor.param_seconds(version, "entry_confirm_seconds"),
       reentry_cooldown_seconds:
         ContractMonitor.param_seconds(version, "reentry_cooldown_seconds"),
+      skip_entry_when_exit_true: ContractMonitor.skip_entry_when_exit_true?(version),
       signal_names: signal_names,
       canonical_names: ContractMonitor.subscribe_to_signals(signal_names)
     }
@@ -355,7 +359,9 @@ defmodule TradingOptionsSim.ComboMonitor do
       evaluated_at: state.evaluated_at,
       option_tick_at: state.option_tick_at,
       quote_at: state.quote_at,
-      max_tick_age_ms: ContractMonitor.max_tick_age_ms()
+      max_tick_age_ms: ContractMonitor.max_tick_age_ms(),
+      skip_entry_when_exit_true: Map.get(state, :skip_entry_when_exit_true, true),
+      entries_skipped_exit_true: Map.get(state, :entries_skipped_exit_true, 0)
     }
 
     {:reply, reply, state}
@@ -639,7 +645,9 @@ defmodule TradingOptionsSim.ComboMonitor do
          not ContractMonitor.closing_soon?(state) and
          ContractMonitor.entry_delay_elapsed?(state, now) and
          ContractMonitor.entry_confirmed?(state, now) and ContractMonitor.cooled_down?(state, now) do
-      submit(state, snapshot, state.last_leg_prices, :entry, "entry")
+      if ContractMonitor.exit_guard_blocks?(state, snapshot),
+        do: note_exit_true_skip(state),
+        else: submit(state, snapshot, state.last_leg_prices, :entry, "entry")
     else
       state
     end
@@ -660,6 +668,23 @@ defmodule TradingOptionsSim.ComboMonitor do
         if ContractMonitor.session_open?(state),
           do: submit(state, snapshot, state.last_leg_prices, :exit, reason),
           else: state
+    end
+  end
+
+  # Same as ContractMonitor.note_exit_true_skip/1: count every skipped
+  # tick, log once per entry episode.
+  defp note_exit_true_skip(state) do
+    state = Map.update(state, :entries_skipped_exit_true, 1, &(&1 + 1))
+
+    if Map.get(state, :exit_true_logged_since) == state.entry_true_since do
+      state
+    else
+      Logger.info(
+        "ComboMonitor: #{state.symbol} #{state.structure} entry skipped (exit rule already true); " <>
+          "skipped ticks so far: #{state.entries_skipped_exit_true}"
+      )
+
+      Map.put(state, :exit_true_logged_since, state.entry_true_since)
     end
   end
 
