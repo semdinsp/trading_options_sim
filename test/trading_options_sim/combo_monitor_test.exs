@@ -8,7 +8,12 @@ defmodule TradingOptionsSim.ComboMonitorTest do
 
   defp d(s), do: Decimal.new(s)
 
-  defp version_fixture(params \\ %{}) do
+  @default_rules %{
+    "entry" => %{"signal" => "run_underlying_price", "op" => "gt", "value" => 100},
+    "exit" => %{"signal" => "run_underlying_price", "op" => "lt", "value" => 0}
+  }
+
+  defp version_fixture(params \\ %{}, rules \\ @default_rules) do
     {:ok, strategy} = Sim.create_strategy(%{name: "Combo #{System.unique_integer([:positive])}"})
 
     {:ok, version} =
@@ -21,10 +26,7 @@ defmodule TradingOptionsSim.ComboMonitorTest do
           "fixed_expiry" => @expiry,
           "multi_leg" => %{"structure" => "put_credit_spread", "short_offset" => 5, "width" => 5}
         },
-        rules: %{
-          "entry" => %{"signal" => "run_underlying_price", "op" => "gt", "value" => 100},
-          "exit" => %{"signal" => "run_underlying_price", "op" => "lt", "value" => 0}
-        },
+        rules: rules,
         params:
           Map.merge(
             %{
@@ -192,6 +194,39 @@ defmodule TradingOptionsSim.ComboMonitorTest do
 
       assert ComboMonitor.whereis(version.id, "CMB3") == pid
       assert ContractMonitor.monitors_for_version(version.id) == [{"CMB3", pid}]
+    end
+  end
+
+  describe "skip entry when the exit rule is already true" do
+    # Entry > 100 and exit > 140 both hold at 150.
+    @overlap %{
+      "entry" => %{"signal" => "run_underlying_price", "op" => "gt", "value" => 100},
+      "exit" => %{"signal" => "run_underlying_price", "op" => "gt", "value" => 140}
+    }
+
+    test "skips while the exit rule is true and enters once it reads false" do
+      {pid, run} = start_combo(version_fixture(%{}, @overlap), "CMBG1")
+
+      tick(pid, "CMBG1", 150.0)
+      snap = ContractMonitor.snapshot(pid)
+      refute snap.position_open?
+      assert snap.entries_skipped_exit_true == 1
+      assert fills(run.id, "entry") == []
+
+      tick(pid, "CMBG1", 130.0)
+      assert ContractMonitor.snapshot(pid).position_open?
+      assert length(fills(run.id, "entry")) == 2
+    end
+
+    test "params skip_entry_when_exit_true false enters as before" do
+      version = version_fixture(%{"skip_entry_when_exit_true" => false}, @overlap)
+      {pid, run} = start_combo(version, "CMBG2")
+
+      tick(pid, "CMBG2", 150.0)
+      snap = ContractMonitor.snapshot(pid)
+      assert snap.skip_entry_when_exit_true == false
+      assert snap.entries_skipped_exit_true == 0
+      assert length(fills(run.id, "entry")) == 2
     end
   end
 

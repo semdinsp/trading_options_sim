@@ -351,7 +351,9 @@ defmodule TradingOptionsSim.EntryWindowTest do
 
       version =
         version_fixture(%{
-          params: %{"entry_delay_minutes" => 0},
+          # Entry and exit are the same rule here, so the exit-already-true
+          # guard would hold the entry back; this test is about the exit.
+          params: %{"entry_delay_minutes" => 0, "skip_entry_when_exit_true" => false},
           rules: %{
             "entry" => %{"signal" => "run_underlying_price", "op" => "gt", "value" => 0},
             "exit" => %{"signal" => "run_underlying_price", "op" => "gt", "value" => 0}

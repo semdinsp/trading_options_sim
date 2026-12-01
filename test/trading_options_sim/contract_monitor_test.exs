@@ -3391,4 +3391,120 @@ defmodule TradingOptionsSim.ContractMonitorTest do
       assert Sim.list_sim_fills(run) == []
     end
   end
+
+  describe "skip entry when the exit rule is already true" do
+    # Entry > 100 and exit > 140 are both true at 150: without the guard
+    # the monitor enters and the exit closes it on the next tick.
+    defp overlap_rules do
+      %{
+        "entry" => %{"signal" => "run_underlying_price", "op" => "gt", "value" => 100},
+        "exit" => %{"signal" => "run_underlying_price", "op" => "gt", "value" => 140}
+      }
+    end
+
+    test "skips the entry, counts it, and enters once the exit rule reads false" do
+      symbol = "EXITGUARD1"
+      {pid, run} = start_monitor(version_fixture(overlap_rules()), contract_key(symbol))
+
+      broadcast_underlying_price(symbol, 150.0)
+      broadcast_underlying_price(symbol, 151.0)
+      sync(pid)
+
+      snap = ContractMonitor.snapshot(pid)
+      refute snap.position_open?
+      assert snap.skip_entry_when_exit_true == true
+      assert snap.entries_skipped_exit_true == 2
+      assert Sim.list_sim_fills(run) == []
+
+      # No backoff: the next tick with the exit false enters.
+      broadcast_underlying_price(symbol, 130.0)
+      sync(pid)
+
+      assert ContractMonitor.snapshot(pid).position_open?
+      assert [%{kind: "entry"}] = Sim.list_sim_fills(run)
+    end
+
+    test "params skip_entry_when_exit_true false keeps the old behaviour" do
+      symbol = "EXITGUARD2"
+
+      version = version_fixture(overlap_rules(), %{"skip_entry_when_exit_true" => false})
+      {pid, run} = start_monitor(version, contract_key(symbol))
+
+      broadcast_underlying_price(symbol, 150.0)
+      sync(pid)
+
+      snap = ContractMonitor.snapshot(pid)
+      assert snap.skip_entry_when_exit_true == false
+      assert snap.entries_skipped_exit_true == 0
+      assert [%{kind: "entry"} | _] = Sim.list_sim_fills(run)
+    end
+
+    test "a version without an exit rule is never held back" do
+      symbol = "EXITGUARD3"
+
+      version =
+        version_fixture(%{
+          "entry" => %{"signal" => "run_underlying_price", "op" => "gt", "value" => 100}
+        })
+
+      {pid, _run} = start_monitor(version, contract_key(symbol))
+      broadcast_underlying_price(symbol, 150.0)
+      sync(pid)
+
+      snap = ContractMonitor.snapshot(pid)
+      assert snap.position_open?
+      assert snap.entries_skipped_exit_true == 0
+    end
+  end
+
+  describe "exit_rule_true_at_entry?/2" do
+    test "drops the position-only keys before evaluating" do
+      rule = %{"signal" => "run_current_price", "op" => "gt", "value" => 1}
+      refute ContractMonitor.exit_rule_true_at_entry?(rule, %{"run_current_price" => 5.0})
+
+      for key <- ~w(run_stop_loss_price run_take_profit_price) do
+        rule = %{"signal" => key, "op" => "gt", "value" => 1}
+        refute ContractMonitor.exit_rule_true_at_entry?(rule, %{key => 5.0})
+      end
+    end
+
+    test "keeps run_poly_*, regime and signal keys" do
+      rule = %{
+        "any" => [
+          %{"signal" => "run_poly_vwap_dev_bps", "op" => "gt", "value" => 0},
+          %{"signal" => "regime_trend_ordinal", "op" => "gt", "value" => -0.5}
+        ]
+      }
+
+      assert ContractMonitor.exit_rule_true_at_entry?(rule, %{"run_poly_vwap_dev_bps" => 3.0})
+      assert ContractMonitor.exit_rule_true_at_entry?(rule, %{"regime_trend_ordinal" => 0})
+
+      refute ContractMonitor.exit_rule_true_at_entry?(rule, %{
+               "run_poly_vwap_dev_bps" => -3.0,
+               "regime_trend_ordinal" => -1
+             })
+    end
+
+    test "a nil or empty exit rule is never true" do
+      refute ContractMonitor.exit_rule_true_at_entry?(nil, %{"run_underlying_price" => 1})
+      refute ContractMonitor.exit_rule_true_at_entry?(%{}, %{"run_underlying_price" => 1})
+    end
+
+    test "skip_entry_when_exit_true?/1 is on unless params set it false" do
+      assert ContractMonitor.skip_entry_when_exit_true?(%{params: %{}})
+      assert ContractMonitor.skip_entry_when_exit_true?(%{params: nil})
+
+      assert ContractMonitor.skip_entry_when_exit_true?(%{
+               params: %{"skip_entry_when_exit_true" => true}
+             })
+
+      refute ContractMonitor.skip_entry_when_exit_true?(%{
+               params: %{"skip_entry_when_exit_true" => false}
+             })
+
+      refute ContractMonitor.skip_entry_when_exit_true?(%{
+               params: %{"skip_entry_when_exit_true" => "false"}
+             })
+    end
+  end
 end

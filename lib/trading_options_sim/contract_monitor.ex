@@ -262,6 +262,11 @@ defmodule TradingOptionsSim.ContractMonitor do
     # losing exit; nil = off. Read with Map.get: a monitor started before
     # this field existed doesn't have it.
     reentry_cooldown_after_loss: nil,
+    # params["skip_entry_when_exit_true"] (default on): skip an entry
+    # while the version's own exit rule is already true, and how many
+    # ticks it has skipped. See exit_rule_true_at_entry?/2.
+    skip_entry_when_exit_true: true,
+    entries_skipped_exit_true: 0,
     # When the entry rule last turned true (nil while it's false), when
     # this monitor's contract last exited, and whether that exit lost.
     entry_true_since: nil,
@@ -506,6 +511,7 @@ defmodule TradingOptionsSim.ContractMonitor do
       entry_confirm_seconds: param_seconds(strategy_version, "entry_confirm_seconds"),
       reentry_cooldown_seconds: param_seconds(strategy_version, "reentry_cooldown_seconds"),
       reentry_cooldown_after_loss: loss_cooldown(strategy_version),
+      skip_entry_when_exit_true: skip_entry_when_exit_true?(strategy_version),
       signal_names: signal_names,
       canonical_names: canonical_names
     }
@@ -726,7 +732,9 @@ defmodule TradingOptionsSim.ContractMonitor do
       quote_at: state.quote_at,
       max_tick_age_ms: max_tick_age_ms(),
       entry_blocked_reason: Map.get(state, :entry_blocked_reason),
-      entry_skips: Map.get(state, :entry_skips, %{})
+      entry_skips: Map.get(state, :entry_skips, %{}),
+      skip_entry_when_exit_true: Map.get(state, :skip_entry_when_exit_true, true),
+      entries_skipped_exit_true: Map.get(state, :entries_skipped_exit_true, 0)
     }
 
     {:reply, reply, state}
@@ -1746,9 +1754,16 @@ defmodule TradingOptionsSim.ContractMonitor do
         entry_confirmed?(state, now) and cooled_down?(state, now)
 
     case {ready?, Map.get(state, :entry_blocked_reason)} do
-      {true, nil} -> state |> note_entry_after_block() |> submit_entry(snapshot)
-      {true, reason} -> note_entry_skip(state, reason, snapshot)
-      _ -> state
+      {true, nil} ->
+        if exit_guard_blocks?(state, snapshot),
+          do: note_exit_true_skip(state),
+          else: state |> note_entry_after_block() |> submit_entry(snapshot)
+
+      {true, reason} ->
+        note_entry_skip(state, reason, snapshot)
+
+      _ ->
+        state
     end
   end
 
@@ -1770,6 +1785,69 @@ defmodule TradingOptionsSim.ContractMonitor do
       # underlying ticks. (Stale IBKR data is already blocked upstream.)
       {reason, state} ->
         if session_open?(state), do: submit_exit(state, snapshot, reason), else: state
+    end
+  end
+
+  # The last entry gate, after every other one (including
+  # entry_confirmed?/2 and the price-source block) has passed: don't
+  # enter while the version's own exit rule already reads true, or the
+  # position would be closed again on the next tick that clears
+  # min_hold. On 2026-11-30 trading_system made ~6,200 zero-second round
+  # trips this way (its PR #520; trading_live has the same guard). No
+  # backoff and no state reset: the next tick re-checks, and the entry
+  # goes ahead as soon as the exit rule reads false. Exits are untouched.
+  @doc false
+  def exit_guard_blocks?(state, snapshot) do
+    Map.get(state, :skip_entry_when_exit_true, true) and
+      exit_rule_true_at_entry?(state.exit_rule, snapshot)
+  end
+
+  # Keys that describe an open position. Before an entry they're either
+  # absent or describe the contract rather than a position, so an exit
+  # rule on them can't be judged yet; same list as trading_system and
+  # trading_live.
+  @position_only_keys ~w(run_current_price run_stop_loss_price run_take_profit_price)
+
+  @doc """
+  Whether a non-empty `exit_rule` evaluates true on `snapshot` with the
+  position-only keys (#{Enum.join(@position_only_keys, ", ")}) dropped.
+  A nil or empty exit rule is never true.
+  """
+  @spec exit_rule_true_at_entry?(map() | nil, map()) :: boolean()
+  def exit_rule_true_at_entry?(exit_rule, snapshot)
+      when is_map(exit_rule) and map_size(exit_rule) > 0 and is_map(snapshot) do
+    RuleEngine.evaluate(exit_rule, Map.drop(snapshot, @position_only_keys)) == true
+  end
+
+  def exit_rule_true_at_entry?(_exit_rule, _snapshot), do: false
+
+  @doc """
+  `params["skip_entry_when_exit_true"]`: on unless set to `false`.
+  """
+  @spec skip_entry_when_exit_true?(map()) :: boolean()
+  def skip_entry_when_exit_true?(%{params: %{"skip_entry_when_exit_true" => off}})
+      when off in [false, "false"],
+      do: false
+
+  def skip_entry_when_exit_true?(_version), do: true
+
+  # Counts every skipped tick in :entries_skipped_exit_true and logs once
+  # per entry episode. Map.get/put so a hot reload doesn't crash running
+  # monitors whose struct predates these fields.
+  @doc false
+  def note_exit_true_skip(state) do
+    state =
+      Map.update(state, :entries_skipped_exit_true, 1, &(&1 + 1))
+
+    if Map.get(state, :exit_true_logged_since) == state.entry_true_since do
+      state
+    else
+      Logger.info(
+        "ContractMonitor: #{contract_label(state)} entry skipped (exit rule already true); " <>
+          "skipped ticks so far: #{state.entries_skipped_exit_true}"
+      )
+
+      Map.put(state, :exit_true_logged_since, state.entry_true_since)
     end
   end
 

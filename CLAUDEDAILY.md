@@ -638,6 +638,16 @@ are baselines.
   tick before entering. Use it for flickery signals.
 - `reentry_cooldown_seconds`: no re-entry on a contract for this long
   after an exit. Use it against churn.
+- `skip_entry_when_exit_true` (default **on**; set `false` to turn off):
+  the last entry gate. While the version's own exit rule already reads
+  true on the entry tick, the entry is skipped and re-checked on the
+  next tick, with no backoff. This applies to contract and combo monitors.
+  The position-only keys `run_current_price`, `run_stop_loss_price` and
+  `run_take_profit_price` are dropped before the check. Skipped ticks
+  show as `entries_skipped_exit_true` in the monitor's snapshot. Added
+  2026-12-01 for parity with trading_system (PR #520) and trading_live,
+  after overlapping entry/exit rules made ~6,200 zero-second round trips
+  in trading_system on 2026-11-30.
 - `stop_arm_seconds`: the initial stop-loss can't fire until this long
   after entry; a stop a ratchet or trail has moved is live at once, and
   the take-profit is never delayed. Off by default, and single-leg only:
