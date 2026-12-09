@@ -440,12 +440,16 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLiveTest do
         exit_reason: "rule_exit",
         realized_pnl: Decimal.new(pnl),
         realized_pnl_net: Decimal.new(pnl),
-        risk_at_entry: Decimal.new("400")
+        risk_at_entry: Decimal.new("400"),
+        context: %{"regime_label" => "normal|down"}
       )
       |> TradingOptionsSim.Repo.update!()
     end
 
     {:ok, view, _html} = live(conn, ~p"/strategy_versions/#{version.id}")
+
+    assert view |> element("#performance-by-regime") |> render() =~ "normal|down"
+    assert view |> element("#performance-by-symbol-regime") |> render() =~ "PERFSYM2"
 
     by_symbol = view |> element("#performance-by-symbol") |> render()
     assert by_symbol =~ "PERFSYM1"

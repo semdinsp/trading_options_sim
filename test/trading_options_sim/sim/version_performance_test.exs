@@ -83,6 +83,29 @@ defmodule TradingOptionsSim.Sim.VersionPerformanceTest do
     assert_in_delta qqq.mean_r, -0.1, 1.0e-9
   end
 
+  test "by regime at entry, and by symbol x regime; a missing label is unknown", %{version: v} do
+    stressed = [context: %{"regime_label" => "stressed|down"}]
+    calm = [context: %{"regime_label" => "calm|up"}]
+    closed_run(v, "SPY", ~U[2026-12-08 15:00:00.000000Z], "50", "500", stressed)
+    closed_run(v, "QQQ", ~U[2026-12-08 16:00:00.000000Z], "20", "400", stressed)
+    closed_run(v, "SPY", ~U[2026-12-09 15:00:00.000000Z], "-30", "500", calm)
+    closed_run(v, "SPY", ~U[2026-12-09 16:00:00.000000Z], "-5", "500", context: %{})
+
+    assert [s, u, c] = VersionPerformance.by_regime(v.id)
+    assert {s.regime, s.trades} == {"stressed|down", 2}
+    assert_in_delta s.net_pnl, 70.0, 1.0e-9
+    assert_in_delta s.mean_r, (0.1 + 0.05) / 2, 1.0e-9
+    assert {u.regime, u.trades} == {"unknown", 1}
+    assert {c.regime, c.trades} == {"calm|up", 1}
+
+    assert [
+             %{symbol: "QQQ", regime: "stressed|down", trades: 1},
+             %{symbol: "SPY", regime: "stressed|down", trades: 1},
+             %{symbol: "SPY", regime: "unknown", trades: 1},
+             %{symbol: "SPY", regime: "calm|up", trades: 1}
+           ] = VersionPerformance.by_symbol_regime(v.id)
+  end
+
   test "a version with no closed runs has no rows", %{version: v} do
     assert VersionPerformance.by_session(v.id) == []
     assert VersionPerformance.by_symbol(v.id) == []
