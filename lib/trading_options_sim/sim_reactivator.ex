@@ -38,6 +38,32 @@ defmodule TradingOptionsSim.SimReactivator do
   contract_key}`), so running it redundantly alongside the boot-time
   pass is safe.
 
+  ### Re-arming only once the new supervisor exists
+
+  The `:DOWN` arrives while `TradingOptionsSim.Supervisor` is still
+  restarting `MonitorSupervisor`, so the name is often unregistered at
+  that moment. Until 2026-12-09 the handler looked the name up right
+  away, found nothing, and never monitored the new supervisor: the next
+  crash went unseen. That is how two outages that day ended with 106/481
+  and then 16/788 monitors and no reactivation log line. The handler now
+  polls (`:await_supervisor`) until the new supervisor is registered,
+  monitors it, and only then runs the pass. A `:DOWN` whose ref is not
+  the current supervisor monitor is ignored.
+
+  The pass after a restart waits `:supervisor_settle_ms` (2 s by
+  default) first, so it does not start monitors into a supervisor that
+  is still crash-looping.
+
+  ## Checking the pass
+
+  `SimActivator.activate/1` logs and carries on when a monitor fails to
+  start, so a pass can "succeed" and still leave versions with no
+  monitor. After every pass, active versions with no registered monitor
+  (not counting versions awaiting a hub-lookup retry, or without a
+  target pool) are re-activated on their own, with backoff from
+  `:missing_retry_base_ms` (15 s, doubling). After `@max_attempts` an
+  error names the versions still missing.
+
   ## Releasing lines a previous process left on trading_hub
 
   A minute after each pass, `TradingOptionsSim.Pricing.HubLineSweep`
@@ -80,6 +106,13 @@ defmodule TradingOptionsSim.SimReactivator do
   # overrides it; `:disabled` turns it off.
   @default_line_sweep_delay_ms 60_000
 
+  # See "Re-arming only once the new supervisor exists" above.
+  @default_supervisor_settle_ms 2_000
+  @await_poll_ms 200
+
+  # See "Checking the pass" above: 15s, 30s, 60s, 120s by default.
+  @default_missing_retry_base_ms 15_000
+
   def start_link(_args \\ []) do
     GenServer.start_link(__MODULE__, [], name: __MODULE__)
   end
@@ -97,7 +130,8 @@ defmodule TradingOptionsSim.SimReactivator do
 
   @impl true
   def init(_args) do
-    {:ok, %{attempt: 1, trigger: :boot, pending: %{}}, {:continue, :reactivate}}
+    {:ok, %{attempt: 1, trigger: :boot, pending: %{}, supervisor_ref: nil},
+     {:continue, :reactivate}}
   end
 
   @impl true
@@ -113,14 +147,23 @@ defmodule TradingOptionsSim.SimReactivator do
   end
 
   @impl true
-  def handle_continue(:reactivate, state) do
-    monitor_supervisor()
-    do_reactivate(state)
-  end
+  def handle_continue(:reactivate, state), do: await_supervisor(state)
 
   @impl true
   def handle_info({:retry, attempt}, state) do
     do_reactivate(%{state | attempt: attempt})
+  end
+
+  def handle_info(:await_supervisor, state), do: await_supervisor(state)
+
+  def handle_info({:reactivate_missing, attempt}, state) do
+    missing = missing_versions(state)
+    Enum.each(missing, &SimActivator.activate/1)
+    check_complete(state, attempt)
+  rescue
+    error -> retry_missing(state, attempt, Exception.message(error))
+  catch
+    kind, reason -> retry_missing(state, attempt, Exception.format(kind, reason))
   end
 
   # Best effort: a sweep that raises is logged, never allowed to restart
@@ -164,28 +207,119 @@ defmodule TradingOptionsSim.SimReactivator do
   # limit was exceeded and TradingOptionsSim.Supervisor brought it back
   # empty — see this module's own moduledoc) — treat it exactly like a
   # fresh boot: every dynamically-started child it had is gone, nothing
-  # else repopulates it.
+  # else repopulates it. `pending` hub-lookup retries are kept.
   @impl true
-  def handle_info({:DOWN, _ref, :process, _pid, reason}, _state) do
+  def handle_info({:DOWN, ref, :process, _pid, reason}, %{supervisor_ref: ref} = state) do
     Logger.warning(
       "SimReactivator: MonitorSupervisor went down (#{inspect(reason)}) — " <>
-        "reactivating all active strategy versions' monitors"
+        "reactivating all active strategy versions' monitors once it is back"
     )
 
-    monitor_supervisor()
-    do_reactivate(%{attempt: 1, trigger: :supervisor_restart})
+    Process.send_after(
+      self(),
+      :await_supervisor,
+      setting(:supervisor_settle_ms, @default_supervisor_settle_ms)
+    )
+
+    {:noreply, %{state | supervisor_ref: nil, trigger: :supervisor_restart}}
   end
 
-  defp monitor_supervisor do
-    case Process.whereis(TradingOptionsSim.MonitorSupervisor) do
+  def handle_info({:DOWN, _ref, :process, _pid, _reason}, state), do: {:noreply, state}
+
+  # Monitors the supervisor and runs a pass once it is registered; until
+  # then polls. Never looks the name up just once (see the moduledoc).
+  defp await_supervisor(state) do
+    case Process.whereis(supervisor_name()) do
       nil ->
-        # Not started yet in this app's supervision order — retried via
-        # the same {:retry, _} path a reactivation failure already uses.
-        Process.send_after(self(), {:retry, 1}, @retry_delay_ms)
+        Process.send_after(self(), :await_supervisor, @await_poll_ms)
+        {:noreply, state}
 
       pid ->
-        Process.monitor(pid)
+        do_reactivate(%{state | supervisor_ref: Process.monitor(pid), attempt: 1})
     end
+  end
+
+  # Test seam: the name watched for restarts. Monitors are always started
+  # under TradingOptionsSim.MonitorSupervisor itself.
+  defp supervisor_name do
+    Application.get_env(
+      :trading_options_sim,
+      :reactivator_supervisor_name,
+      TradingOptionsSim.MonitorSupervisor
+    )
+  end
+
+  # Non-negative integer setting, else the default.
+  defp setting(key, default) do
+    case Application.get_env(:trading_options_sim, key) do
+      ms when is_integer(ms) and ms >= 0 -> ms
+      _ -> default
+    end
+  end
+
+  # Active versions with no monitor registered, not counting versions
+  # whose hub lookups are being retried or that have no target pool
+  # (activate/1 refuses those). Registry keys of other process kinds are
+  # not {binary, _}, hence the is_binary guard.
+  defp missing_versions(state) do
+    running =
+      TradingOptionsSim.MonitorRegistry
+      |> Registry.select([{{{:"$1", :_}, :_, :_}, [{:is_binary, :"$1"}], [:"$1"]}])
+      |> MapSet.new()
+
+    pending = Map.get(state, :pending, %{})
+
+    Enum.reject(Sim.list_active_strategy_versions(), fn version ->
+      is_nil(version.target_pool_id) or MapSet.member?(running, version.id) or
+        Map.has_key?(pending, version.id)
+    end)
+  end
+
+  defp check_complete(state, attempt) do
+    case missing_versions(state) do
+      [] ->
+        {:noreply, state}
+
+      missing when attempt < @max_attempts ->
+        Logger.warning(
+          "SimReactivator: #{length(missing)} active versions have no monitor after pass " <>
+            "#{attempt}/#{@max_attempts}; retrying them: #{ids(missing)}"
+        )
+
+        schedule_missing_retry(attempt)
+        {:noreply, state}
+
+      missing ->
+        Logger.error(
+          "SimReactivator: #{length(missing)} active versions still have no monitor after " <>
+            "#{@max_attempts} passes — re-activate them manually: #{ids(missing)}"
+        )
+
+        {:noreply, state}
+    end
+  end
+
+  defp retry_missing(state, attempt, message) do
+    Logger.warning("SimReactivator: retrying versions without monitors raised #{message}")
+
+    if attempt < @max_attempts, do: schedule_missing_retry(attempt)
+    {:noreply, state}
+  end
+
+  defp schedule_missing_retry(attempt) do
+    base = setting(:missing_retry_base_ms, @default_missing_retry_base_ms)
+
+    Process.send_after(
+      self(),
+      {:reactivate_missing, attempt + 1},
+      base * Integer.pow(2, attempt - 1)
+    )
+  end
+
+  defp ids(versions) do
+    {shown, rest} = Enum.split(versions, 20)
+    text = Enum.map_join(shown, ", ", & &1.id)
+    if rest == [], do: text, else: text <> " (+#{length(rest)} more)"
   end
 
   # :done once no member is left unanswered -- or the version was
@@ -273,7 +407,7 @@ defmodule TradingOptionsSim.SimReactivator do
     Enum.each(versions, &SimActivator.activate/1)
     schedule_line_sweep()
 
-    {:noreply, state}
+    check_complete(state, 1)
   rescue
     error -> handle_failure(state, Exception.format(:error, error, __STACKTRACE__))
   catch
