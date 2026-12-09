@@ -3385,17 +3385,13 @@ defmodule TradingOptionsSim.Sim do
 
   @doc """
   `ExchangeTradingHours.close_before_minutes` for whichever session
-  `exchange` maps to, or `nil` if unmapped. Deliberately NOT cached
-  (unlike session-open checks, which go through
-  `TradingOptionsSim.ExchangeSessionCache`) — mirrors
-  `TradingLive.LiveTrading.get_close_before_minutes/1`'s identical
-  uncached query, so an operator edit to this field takes effect on
-  `TradingOptionsSim.EodCloser`'s very next tick, not after the cache's
-  next periodic refresh. Called once per monitor per `EodCloser` tick,
-  not on the hot evaluation path every `ContractMonitor` runs, so the
-  extra query cost here is negligible next to the DB-pool-exhaustion
-  risk session-open checks would carry if left uncached at tick
-  frequency.
+  `exchange` maps to, or `nil` if unmapped. An uncached DB query: hot
+  paths read it through
+  `TradingOptionsSim.ExchangeSessionCache.fetch_close_before_minutes/1`
+  instead. It used to be called directly by `EodCloser`, which was fine
+  while only `EodCloser`'s own tick used it; once
+  `ContractMonitor.closing_soon?/1` asked the same question on every
+  tick, the per-tick query exhausted the DB pool (2026-12-09).
   """
   @spec get_close_before_minutes(String.t()) :: integer() | nil
   def get_close_before_minutes(exchange) do

@@ -308,7 +308,7 @@ defmodule TradingOptionsSim.EodCloser do
   end
 
   defp close_before_ms(exchange) do
-    case Sim.get_close_before_minutes(exchange) do
+    case ExchangeSessionCache.fetch_close_before_minutes(exchange) do
       nil -> @default_close_before_ms
       minutes -> minutes * 60 * 1000
     end

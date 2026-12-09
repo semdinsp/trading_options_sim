@@ -56,6 +56,29 @@ defmodule TradingOptionsSim.ExchangeSessionCache do
     end
   end
 
+  @doc """
+  `ExchangeTradingHours.close_before_minutes` for the session mapped to
+  `exchange`, or `nil` if none is mapped. Cached with the sessions, so
+  `EodCloser.in_close_window?/2` -- which `ContractMonitor.closing_soon?/1`
+  calls on every tick -- doesn't query the DB. On 2026-12-09 that
+  uncached per-tick query exhausted the pool at 16:13 UTC and crashed
+  ~600 monitors at once. An edit to the column takes effect at the next
+  refresh (at most `@refresh_interval_ms`, 5 minutes). Reads the DB
+  directly when the cache is disabled (`:test`) or not started.
+  """
+  @spec fetch_close_before_minutes(String.t()) :: integer() | nil
+  def fetch_close_before_minutes(exchange) do
+    if Application.get_env(:trading_options_sim, :exchange_session_cache_enabled, true) and
+         :ets.whereis(@table) != :undefined do
+      case :ets.lookup(@table, {:close_before_minutes, exchange}) do
+        [{_key, minutes}] -> minutes
+        [] -> nil
+      end
+    else
+      TradingOptionsSim.Sim.get_close_before_minutes(exchange)
+    end
+  end
+
   defp fetch_from_ets(exchange) do
     case :ets.lookup(@table, exchange) do
       [{^exchange, session}] -> session
@@ -102,7 +125,10 @@ defmodule TradingOptionsSim.ExchangeSessionCache do
     mappings = all_sessions()
     :ets.delete_all_objects(@table)
     :ets.insert(@table, mappings)
-    Logger.debug("ExchangeSessionCache: refreshed #{length(mappings)} exchange session mappings")
+
+    Logger.debug(
+      "ExchangeSessionCache: refreshed #{div(length(mappings), 2)} exchange session mappings"
+    )
   rescue
     error ->
       Logger.error(
@@ -118,7 +144,12 @@ defmodule TradingOptionsSim.ExchangeSessionCache do
 
     query
     |> Repo.all()
-    |> Enum.map(fn {exchange, row} -> {exchange, ExchangeTradingHours.to_session(row)} end)
+    |> Enum.flat_map(fn {exchange, row} ->
+      [
+        {exchange, ExchangeTradingHours.to_session(row)},
+        {{:close_before_minutes, exchange}, row.close_before_minutes}
+      ]
+    end)
   end
 
   defp query_session(exchange) do
