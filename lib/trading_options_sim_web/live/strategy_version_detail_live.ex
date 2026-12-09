@@ -321,6 +321,8 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
       |> assign(:gates_loaded_at, now)
       |> assign(:perf_sessions, VersionPerformance.by_session(version.id))
       |> assign(:perf_symbols, VersionPerformance.by_symbol(version.id))
+      |> assign(:perf_regimes, VersionPerformance.by_regime(version.id))
+      |> assign(:perf_symbol_regimes, VersionPerformance.by_symbol_regime(version.id))
     else
       socket
     end
@@ -974,7 +976,12 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
           </span>
         </div>
 
-        <.performance_panel sessions={@perf_sessions} symbols={@perf_symbols} />
+        <.performance_panel
+          sessions={@perf_sessions}
+          symbols={@perf_symbols}
+          regimes={@perf_regimes}
+          symbol_regimes={@perf_symbol_regimes}
+        />
 
         <.member_card :for={entry <- @members} entry={entry} />
 
@@ -986,10 +993,12 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
 
   attr :sessions, :list, required: true
   attr :symbols, :list, required: true
+  attr :regimes, :list, required: true
+  attr :symbol_regimes, :list, required: true
 
   # Realized results over time (one row per New York session, newest
-  # first, with running totals) and per underlying symbol (E[R] = mean
-  # net R per trade). Same runs the leaderboard scores; see
+  # first, with running totals), per underlying symbol, per entry regime
+  # and per symbol x regime (E[R] = mean net R per trade). Same runs the leaderboard scores; see
   # Sim.VersionPerformance. Refreshed on the gates' cadence, not every
   # tick. Hidden until the version has a scored trade.
   defp performance_panel(assigns) do
@@ -1002,45 +1011,24 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
         </span>
       </div>
 
-      <div class="font-data text-[11px] uppercase tracking-wider text-base-content/40 mb-1">
-        By symbol
-      </div>
-      <div class="overflow-x-auto mb-3">
-        <table id="performance-by-symbol" class="font-data text-[11px] w-full">
-          <thead>
-            <tr class="text-base-content/40 uppercase tracking-wide text-left">
-              <th class="pr-3 py-0.5">Symbol</th>
-              <th class="pr-3 py-0.5 text-right">Trades</th>
-              <th class="pr-3 py-0.5 text-right">Sessions</th>
-              <th class="pr-3 py-0.5 text-right">Win %</th>
-              <th class="pr-3 py-0.5 text-right" title="Mean net R per trade">E[R]</th>
-              <th class="pr-3 py-0.5 text-right">Total R</th>
-              <th class="pr-3 py-0.5 text-right">Net P&amp;L</th>
-              <th class="pr-3 py-0.5 text-right">Per trade</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr :for={row <- @symbols}>
-              <td class="pr-3 py-0.5 font-bold">{row.symbol}</td>
-              <td class="pr-3 py-0.5 text-right tabular-nums">{row.trades}</td>
-              <td class="pr-3 py-0.5 text-right tabular-nums">{row.sessions}</td>
-              <td class="pr-3 py-0.5 text-right tabular-nums">{pct1(row.win_rate)}</td>
-              <td class={["pr-3 py-0.5 text-right tabular-nums", signed_class(row.mean_r)]}>
-                {r3(row.mean_r)}
-              </td>
-              <td class={["pr-3 py-0.5 text-right tabular-nums", signed_class(row.sum_r)]}>
-                {r3(row.sum_r)}
-              </td>
-              <td class={["pr-3 py-0.5 text-right tabular-nums", signed_class(row.net_pnl)]}>
-                {signed_money(row.net_pnl)}
-              </td>
-              <td class="pr-3 py-0.5 text-right tabular-nums">
-                {signed_money(row.net_pnl / row.trades)}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <.perf_group_table
+        id="performance-by-symbol"
+        title="By symbol"
+        rows={@symbols}
+        keys={[:symbol]}
+      />
+      <.perf_group_table
+        id="performance-by-regime"
+        title="By regime at entry (vol | trend)"
+        rows={@regimes}
+        keys={[:regime]}
+      />
+      <.perf_group_table
+        id="performance-by-symbol-regime"
+        title="By symbol and regime"
+        rows={@symbol_regimes}
+        keys={[:symbol, :regime]}
+      />
 
       <div class="font-data text-[11px] uppercase tracking-wider text-base-content/40 mb-1">
         By session <span class="text-base-content/30">({length(@sessions)})</span>
@@ -1082,6 +1070,60 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
     </div>
     """
   end
+
+  attr :id, :string, required: true
+  attr :title, :string, required: true
+  attr :rows, :list, required: true
+  attr :keys, :list, required: true
+
+  # One breakdown table: the grouping columns named by `keys` (:symbol,
+  # :regime), then the shared stats from Sim.VersionPerformance.
+  defp perf_group_table(assigns) do
+    ~H"""
+    <div class="font-data text-[11px] uppercase tracking-wider text-base-content/40 mb-1">
+      {@title}
+    </div>
+    <div class="overflow-x-auto mb-3">
+      <table id={@id} class="font-data text-[11px] w-full">
+        <thead>
+          <tr class="text-base-content/40 uppercase tracking-wide text-left">
+            <th :for={key <- @keys} class="pr-3 py-0.5">{key_label(key)}</th>
+            <th class="pr-3 py-0.5 text-right">Trades</th>
+            <th class="pr-3 py-0.5 text-right">Sessions</th>
+            <th class="pr-3 py-0.5 text-right">Win %</th>
+            <th class="pr-3 py-0.5 text-right" title="Mean net R per trade">E[R]</th>
+            <th class="pr-3 py-0.5 text-right">Total R</th>
+            <th class="pr-3 py-0.5 text-right">Net P&amp;L</th>
+            <th class="pr-3 py-0.5 text-right">Per trade</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={row <- @rows}>
+            <td :for={key <- @keys} class="pr-3 py-0.5 font-bold">{Map.get(row, key)}</td>
+            <td class="pr-3 py-0.5 text-right tabular-nums">{row.trades}</td>
+            <td class="pr-3 py-0.5 text-right tabular-nums">{row.sessions}</td>
+            <td class="pr-3 py-0.5 text-right tabular-nums">{pct1(row.win_rate)}</td>
+            <td class={["pr-3 py-0.5 text-right tabular-nums", signed_class(row.mean_r)]}>
+              {r3(row.mean_r)}
+            </td>
+            <td class={["pr-3 py-0.5 text-right tabular-nums", signed_class(row.sum_r)]}>
+              {r3(row.sum_r)}
+            </td>
+            <td class={["pr-3 py-0.5 text-right tabular-nums", signed_class(row.net_pnl)]}>
+              {signed_money(row.net_pnl)}
+            </td>
+            <td class="pr-3 py-0.5 text-right tabular-nums">
+              {signed_money(row.net_pnl / row.trades)}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    """
+  end
+
+  defp key_label(:symbol), do: "Symbol"
+  defp key_label(:regime), do: "Regime"
 
   defp r3(nil), do: "—"
   defp r3(x), do: :erlang.float_to_binary(x * 1.0, decimals: 3)

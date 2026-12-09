@@ -83,8 +83,45 @@ defmodule TradingOptionsSim.Sim.VersionPerformance do
     version_id
     |> scored_runs()
     |> group_by([r], r.symbol)
-    |> select([r], %{
+    |> group_stats()
+    |> select_merge([r], %{symbol: r.symbol})
+    |> fetch_groups()
+  end
+
+  @doc """
+  Per-regime rows (the `"vol|trend"` label trading_signal reported at
+  entry, from the run's `context["regime_label"]`), best net P&L first.
+  A run entered while the regime was unavailable is under `"unknown"`.
+  """
+  @spec by_regime(Ecto.UUID.t()) :: [map()]
+  def by_regime(version_id) do
+    version_id
+    |> scored_runs()
+    |> group_by([r], fragment("COALESCE(?->>'regime_label', 'unknown')", r.context))
+    |> group_stats()
+    |> select_merge([r], %{regime: fragment("COALESCE(?->>'regime_label', 'unknown')", r.context)})
+    |> fetch_groups()
+  end
+
+  @doc "Per symbol and entry regime, sorted by symbol then best net P&L."
+  @spec by_symbol_regime(Ecto.UUID.t()) :: [map()]
+  def by_symbol_regime(version_id) do
+    version_id
+    |> scored_runs()
+    |> group_by([r], [r.symbol, fragment("COALESCE(?->>'regime_label', 'unknown')", r.context)])
+    |> group_stats()
+    |> select_merge([r], %{
       symbol: r.symbol,
+      regime: fragment("COALESCE(?->>'regime_label', 'unknown')", r.context)
+    })
+    |> fetch_groups()
+    |> Enum.sort_by(&{&1.symbol, -&1.net_pnl})
+  end
+
+  # Trade count, wins, net P&L, E[R] (mean net R per trade), total R and
+  # distinct New York sessions for whatever the query is grouped by.
+  defp group_stats(query) do
+    select(query, [r], %{
       trades: count(r.id),
       wins: filter(count(r.id), r.realized_pnl_net > 0),
       net_pnl: sum(r.realized_pnl_net),
@@ -114,6 +151,10 @@ defmodule TradingOptionsSim.Sim.VersionPerformance do
           )
         )
     })
+  end
+
+  defp fetch_groups(query) do
+    query
     |> Repo.all()
     |> Enum.map(fn row ->
       %{
