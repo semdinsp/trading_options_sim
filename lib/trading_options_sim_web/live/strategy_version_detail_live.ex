@@ -40,6 +40,7 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
   alias TradingOptionsSimWeb.LiveImprovementsComponents
   alias TradingOptionsSim.ContractMonitor
   alias TradingOptionsSim.CandidateGates
+  alias TradingOptionsSim.Sim.VersionPerformance
   alias TradingOptionsSim.Sim
   alias TradingOptionsSim.SimActivator
 
@@ -318,6 +319,8 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
       |> assign(:gates, row && CandidateGates.evaluate(row))
       |> assign(:gates_stage, version.lifecycle_stage)
       |> assign(:gates_loaded_at, now)
+      |> assign(:perf_sessions, VersionPerformance.by_session(version.id))
+      |> assign(:perf_symbols, VersionPerformance.by_symbol(version.id))
     else
       socket
     end
@@ -971,6 +974,8 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
           </span>
         </div>
 
+        <.performance_panel sessions={@perf_sessions} symbols={@perf_symbols} />
+
         <.member_card :for={entry <- @members} entry={entry} />
 
         <.recent_fills_panel fills={@recent_fills} total_count={@total_fill_count} />
@@ -978,6 +983,110 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
     </Layouts.app>
     """
   end
+
+  attr :sessions, :list, required: true
+  attr :symbols, :list, required: true
+
+  # Realized results over time (one row per New York session, newest
+  # first, with running totals) and per underlying symbol (E[R] = mean
+  # net R per trade). Same runs the leaderboard scores; see
+  # Sim.VersionPerformance. Refreshed on the gates' cadence, not every
+  # tick. Hidden until the version has a scored trade.
+  defp performance_panel(assigns) do
+    ~H"""
+    <div :if={@sessions != []} id="performance-panel" class="border border-base-300 bg-base-100 p-3">
+      <div class="font-data text-[11px] uppercase tracking-wider text-base-content/50 mb-2">
+        Performance
+        <span class="text-base-content/30">
+          (net of costs; R = net P&amp;L / risk at entry; sessions by New York entry date)
+        </span>
+      </div>
+
+      <div class="font-data text-[11px] uppercase tracking-wider text-base-content/40 mb-1">
+        By symbol
+      </div>
+      <div class="overflow-x-auto mb-3">
+        <table id="performance-by-symbol" class="font-data text-[11px] w-full">
+          <thead>
+            <tr class="text-base-content/40 uppercase tracking-wide text-left">
+              <th class="pr-3 py-0.5">Symbol</th>
+              <th class="pr-3 py-0.5 text-right">Trades</th>
+              <th class="pr-3 py-0.5 text-right">Sessions</th>
+              <th class="pr-3 py-0.5 text-right">Win %</th>
+              <th class="pr-3 py-0.5 text-right" title="Mean net R per trade">E[R]</th>
+              <th class="pr-3 py-0.5 text-right">Total R</th>
+              <th class="pr-3 py-0.5 text-right">Net P&amp;L</th>
+              <th class="pr-3 py-0.5 text-right">Per trade</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={row <- @symbols}>
+              <td class="pr-3 py-0.5 font-bold">{row.symbol}</td>
+              <td class="pr-3 py-0.5 text-right tabular-nums">{row.trades}</td>
+              <td class="pr-3 py-0.5 text-right tabular-nums">{row.sessions}</td>
+              <td class="pr-3 py-0.5 text-right tabular-nums">{pct1(row.win_rate)}</td>
+              <td class={["pr-3 py-0.5 text-right tabular-nums", signed_class(row.mean_r)]}>
+                {r3(row.mean_r)}
+              </td>
+              <td class={["pr-3 py-0.5 text-right tabular-nums", signed_class(row.sum_r)]}>
+                {r3(row.sum_r)}
+              </td>
+              <td class={["pr-3 py-0.5 text-right tabular-nums", signed_class(row.net_pnl)]}>
+                {signed_money(row.net_pnl)}
+              </td>
+              <td class="pr-3 py-0.5 text-right tabular-nums">
+                {signed_money(row.net_pnl / row.trades)}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="font-data text-[11px] uppercase tracking-wider text-base-content/40 mb-1">
+        By session <span class="text-base-content/30">({length(@sessions)})</span>
+      </div>
+      <div class="overflow-x-auto max-h-96 overflow-y-auto">
+        <table id="performance-by-session" class="font-data text-[11px] w-full">
+          <thead>
+            <tr class="text-base-content/40 uppercase tracking-wide text-left">
+              <th class="pr-3 py-0.5">Session</th>
+              <th class="pr-3 py-0.5 text-right">Trades</th>
+              <th class="pr-3 py-0.5 text-right">Wins</th>
+              <th class="pr-3 py-0.5 text-right">R</th>
+              <th class="pr-3 py-0.5 text-right">Net P&amp;L</th>
+              <th class="pr-3 py-0.5 text-right">Cum. R</th>
+              <th class="pr-3 py-0.5 text-right">Cum. P&amp;L</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={row <- Enum.reverse(@sessions)}>
+              <td class="pr-3 py-0.5">{Date.to_iso8601(row.date)}</td>
+              <td class="pr-3 py-0.5 text-right tabular-nums">{row.trades}</td>
+              <td class="pr-3 py-0.5 text-right tabular-nums">{row.wins}</td>
+              <td class={["pr-3 py-0.5 text-right tabular-nums", signed_class(row.r)]}>
+                {r3(row.r)}
+              </td>
+              <td class={["pr-3 py-0.5 text-right tabular-nums", signed_class(row.net_pnl)]}>
+                {signed_money(row.net_pnl)}
+              </td>
+              <td class={["pr-3 py-0.5 text-right tabular-nums", signed_class(row.cum_r)]}>
+                {r3(row.cum_r)}
+              </td>
+              <td class={["pr-3 py-0.5 text-right tabular-nums", signed_class(row.cum_pnl)]}>
+                {signed_money(row.cum_pnl)}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    """
+  end
+
+  defp r3(nil), do: "—"
+  defp r3(x), do: :erlang.float_to_binary(x * 1.0, decimals: 3)
+
+  defp pct1(x), do: :erlang.float_to_binary(x * 100.0, decimals: 0) <> "%"
 
   attr :fills, :list, required: true
   attr :total_count, :integer, required: true

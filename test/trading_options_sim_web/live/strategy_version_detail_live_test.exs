@@ -409,6 +409,55 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLiveTest do
     assert html =~ ">Value<"
   end
 
+  test "shows performance by symbol and by session", %{conn: conn} do
+    strategy = strategy_fixture()
+    pool = pool_fixture("PERFSYM1")
+
+    version =
+      version_fixture(strategy, %{target_pool_id: pool.id, option_leg_config: fixed_leg_config()})
+
+    for {sym, at, pnl} <- [
+          {"PERFSYM1", ~U[2026-12-08 15:00:00.000000Z], "40"},
+          {"PERFSYM2", ~U[2026-12-09 15:00:00.000000Z], "-10"}
+        ] do
+      {:ok, run} =
+        Sim.open_sim_run(version, %{
+          symbol: sym,
+          expiry: "20271231",
+          strike: Decimal.new("150.00"),
+          right: "C",
+          multiplier: 100,
+          direction: "long"
+        })
+
+      run
+      |> Ecto.Changeset.change(
+        status: "closed",
+        entry_at: at,
+        entry_price: Decimal.new("4.00"),
+        exit_at: DateTime.add(at, 600, :second),
+        exit_price: Decimal.new("4.40"),
+        exit_reason: "rule_exit",
+        realized_pnl: Decimal.new(pnl),
+        realized_pnl_net: Decimal.new(pnl),
+        risk_at_entry: Decimal.new("400")
+      )
+      |> TradingOptionsSim.Repo.update!()
+    end
+
+    {:ok, view, _html} = live(conn, ~p"/strategy_versions/#{version.id}")
+
+    by_symbol = view |> element("#performance-by-symbol") |> render()
+    assert by_symbol =~ "PERFSYM1"
+    assert by_symbol =~ "0.100"
+    assert by_symbol =~ "-$10.00"
+
+    by_session = view |> element("#performance-by-session") |> render()
+    assert by_session =~ "2026-12-08"
+    assert by_session =~ "2026-12-09"
+    assert by_session =~ "+$30.00"
+  end
+
   describe "promote button" do
     test "walks discovery -> quarantine -> test_portfolio, one valid step at a time", %{
       conn: conn
