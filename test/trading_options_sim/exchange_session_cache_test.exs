@@ -66,4 +66,62 @@ defmodule TradingOptionsSim.ExchangeSessionCacheTest do
 
     assert %TradingCore.MarketHours.Session{} = ExchangeSessionCache.fetch(exchange_id)
   end
+
+  test "close_before_minutes reads the DB when the cache is disabled (:test)" do
+    exchange = exchange_fixture()
+    assert ExchangeSessionCache.fetch_close_before_minutes(exchange) == 11
+    assert ExchangeSessionCache.fetch_close_before_minutes("NEVER_MAPPED") == nil
+  end
+end
+
+defmodule TradingOptionsSim.ExchangeSessionCacheEnabledTest do
+  # async: false -- flips the global :exchange_session_cache_enabled flag
+  # and refreshes the app's singleton cache.
+  use TradingOptionsSim.DataCase, async: false
+
+  alias TradingOptionsSim.ExchangeSessionCache
+  alias TradingOptionsSim.Sim.{ExchangeSession, ExchangeTradingHours}
+
+  setup do
+    Ecto.Adapters.SQL.Sandbox.allow(Repo, self(), Process.whereis(ExchangeSessionCache))
+    Application.put_env(:trading_options_sim, :exchange_session_cache_enabled, true)
+
+    on_exit(fn ->
+      Application.put_env(:trading_options_sim, :exchange_session_cache_enabled, false)
+    end)
+  end
+
+  # The per-tick EodCloser.in_close_window?/2 path: once cached, an edit
+  # in the DB isn't read until the next refresh, i.e. no per-call query.
+  test "close_before_minutes is served from the cache until the next refresh" do
+    exchange = "CACHE_CB_#{System.unique_integer([:positive])}"
+
+    {:ok, hours} =
+      %ExchangeTradingHours{}
+      |> ExchangeTradingHours.changeset(%{
+        name: exchange,
+        timezone: "America/New_York",
+        start_time: ~T[09:30:00],
+        end_time: ~T[16:00:00],
+        days_of_week: [1, 2, 3, 4, 5],
+        close_before_minutes: 15
+      })
+      |> Repo.insert()
+
+    {:ok, _} =
+      %ExchangeSession{}
+      |> ExchangeSession.changeset(%{exchange: exchange, exchange_trading_hours_id: hours.id})
+      |> Repo.insert()
+
+    :ok = ExchangeSessionCache.refresh_now()
+    assert ExchangeSessionCache.fetch_close_before_minutes(exchange) == 15
+    assert %TradingCore.MarketHours.Session{} = ExchangeSessionCache.fetch(exchange)
+
+    hours |> Ecto.Changeset.change(close_before_minutes: 20) |> Repo.update!()
+    assert ExchangeSessionCache.fetch_close_before_minutes(exchange) == 15
+
+    :ok = ExchangeSessionCache.refresh_now()
+    assert ExchangeSessionCache.fetch_close_before_minutes(exchange) == 20
+    assert ExchangeSessionCache.fetch_close_before_minutes("NEVER_MAPPED") == nil
+  end
 end
