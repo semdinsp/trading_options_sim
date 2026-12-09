@@ -408,10 +408,13 @@ defmodule TradingOptionsSim.SimReactivatorTest do
 
     # Simulate MonitorSupervisor crashing and restarting empty — send
     # the same :DOWN message SimReactivator's own Process.monitor/1
-    # would deliver, without actually killing the shared supervisor
-    # (other tests depend on it staying up).
-    send(pid, {:DOWN, make_ref(), :process, self(), :simulated_crash})
-    Process.sleep(50)
+    # would deliver (its own ref), without actually killing the shared
+    # supervisor (other tests depend on it staying up).
+    ref = :sys.get_state(pid).supervisor_ref
+    assert is_reference(ref)
+    send(pid, {:DOWN, ref, :process, self(), :simulated_crash})
+    # Past the 2 s default settle delay before the pass.
+    Process.sleep(2_300)
 
     assert Process.alive?(pid)
     assert is_pid(ContractMonitor.whereis(version.id, contract_key))
@@ -422,11 +425,13 @@ defmodule TradingOptionsSim.SimReactivatorTest do
   describe "hub line sweep after a pass" do
     setup do
       prev = Application.get_env(:trading_options_sim, :hub_line_sweep_delay_ms)
+
       on_exit(fn ->
         if is_nil(prev),
           do: Application.delete_env(:trading_options_sim, :hub_line_sweep_delay_ms),
           else: Application.put_env(:trading_options_sim, :hub_line_sweep_delay_ms, prev)
       end)
+
       :ok
     end
 
@@ -447,7 +452,8 @@ defmodule TradingOptionsSim.SimReactivatorTest do
           GenServer.stop(pid)
         end)
 
-      assert log =~ ~r/HubLineSweep: (could not list trading_hub subscriptions|trading_hub unreachable)/
+      assert log =~
+               ~r/HubLineSweep: (could not list trading_hub subscriptions|trading_hub unreachable)/
     end
 
     test ":disabled turns the sweep off" do
@@ -462,6 +468,157 @@ defmodule TradingOptionsSim.SimReactivatorTest do
         end)
 
       refute log =~ "HubLineSweep"
+    end
+  end
+
+  describe "re-arming after MonitorSupervisor restarts" do
+    setup do
+      keys = [:reactivator_supervisor_name, :supervisor_settle_ms, :missing_retry_base_ms]
+      prev = Map.new(keys, &{&1, Application.get_env(:trading_options_sim, &1)})
+
+      on_exit(fn ->
+        Enum.each(prev, fn
+          {key, nil} -> Application.delete_env(:trading_options_sim, key)
+          {key, value} -> Application.put_env(:trading_options_sim, key, value)
+        end)
+      end)
+
+      Application.put_env(:trading_options_sim, :supervisor_settle_ms, 0)
+      Application.put_env(:trading_options_sim, :missing_retry_base_ms, 1)
+      :ok
+    end
+
+    # Stands in for MonitorSupervisor under a name only this test uses,
+    # so it can be killed without touching the shared supervisor.
+    defp register_fake_supervisor(name) do
+      pid = spawn(fn -> receive do: (:stop -> :ok) end)
+      true = Process.register(pid, name)
+      pid
+    end
+
+    defp stop_fake_supervisor(pid) do
+      ref = Process.monitor(pid)
+      send(pid, :stop)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _}
+    end
+
+    defp await(fun, tries \\ 100) do
+      cond do
+        fun.() -> true
+        tries == 0 -> false
+        true -> Process.sleep(20) && await(fun, tries - 1)
+      end
+    end
+
+    # The 2026-12-09 outages: the :DOWN arrived before the parent had
+    # re-registered the supervisor, the lookup found nothing, and the new
+    # supervisor was never monitored, so the next crash went unseen.
+    test "waits for the restarted supervisor, monitors it and reactivates" do
+      name = :"fake_monitor_sup_#{System.unique_integer([:positive])}"
+      Application.put_env(:trading_options_sim, :reactivator_supervisor_name, name)
+
+      pool = pool_fixture(["REARM1"])
+
+      version =
+        version_fixture(%{target_pool_id: pool.id, option_leg_config: fixed_leg_config()})
+
+      run = orphaned_open_run_fixture(version, "REARM1")
+      contract_key = {run.symbol, run.expiry, run.strike, run.right}
+
+      first = register_fake_supervisor(name)
+      {:ok, pid} = SimReactivator.start_link()
+      assert await(fn -> :sys.get_state(pid).supervisor_ref != nil end)
+
+      # Crash: nothing is registered under the name yet when :DOWN lands.
+      monitor = ContractMonitor.whereis(version.id, contract_key)
+      :ok = DynamicSupervisor.terminate_child(TradingOptionsSim.MonitorSupervisor, monitor)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          stop_fake_supervisor(first)
+          assert await(fn -> :sys.get_state(pid).supervisor_ref == nil end)
+          Process.sleep(100)
+          assert ContractMonitor.whereis(version.id, contract_key) == nil
+
+          second = register_fake_supervisor(name)
+          assert await(fn -> is_pid(ContractMonitor.whereis(version.id, contract_key)) end)
+
+          # The new supervisor is the one being watched: a second crash
+          # is seen too.
+          {:monitors, monitors} = Process.info(pid, :monitors)
+          assert {:process, second} in monitors
+
+          :ok =
+            DynamicSupervisor.terminate_child(
+              TradingOptionsSim.MonitorSupervisor,
+              ContractMonitor.whereis(version.id, contract_key)
+            )
+
+          stop_fake_supervisor(second)
+          third = register_fake_supervisor(name)
+          assert await(fn -> is_pid(ContractMonitor.whereis(version.id, contract_key)) end)
+
+          assert await(fn ->
+                   {:monitors, monitors} = Process.info(pid, :monitors)
+                   {:process, third} in monitors
+                 end)
+        end)
+
+      assert log =~ "MonitorSupervisor went down"
+      GenServer.stop(pid)
+    end
+
+    test "ignores a :DOWN that is not the supervisor's" do
+      {:ok, pid} = SimReactivator.start_link()
+      ref = :sys.get_state(pid).supervisor_ref
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          send(pid, {:DOWN, make_ref(), :process, self(), :other})
+          _ = :sys.get_state(pid)
+        end)
+
+      refute log =~ "went down"
+      assert :sys.get_state(pid).supervisor_ref == ref
+      GenServer.stop(pid)
+    end
+
+    test "keeps pending hub-lookup retries across a restart" do
+      {:ok, pid} = SimReactivator.start_link()
+      :sys.replace_state(pid, &Map.put(&1, :pending, %{"some-version" => 2}))
+      ref = :sys.get_state(pid).supervisor_ref
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        send(pid, {:DOWN, ref, :process, self(), :simulated_crash})
+        assert await(fn -> :sys.get_state(pid).supervisor_ref not in [nil, ref] end)
+      end)
+
+      assert :sys.get_state(pid).pending == %{"some-version" => 2}
+      GenServer.stop(pid)
+    end
+
+    # A pool with no members starts no monitor: the stand-in for a pass
+    # whose monitors failed to start. It is retried, then reported.
+    test "retries active versions left without a monitor, then names them" do
+      pool = pool_fixture([])
+
+      version =
+        version_fixture(%{target_pool_id: pool.id, option_leg_config: fixed_leg_config()})
+
+      {:ok, _} = Sim.mark_activated(version)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          {:ok, pid} = SimReactivator.start_link()
+          Process.sleep(300)
+          _ = :sys.get_state(pid)
+          GenServer.stop(pid)
+        end)
+
+      assert log =~
+               ~r/active versions have no monitor after pass 1\/5; retrying them: .*#{version.id}/
+
+      assert log =~ ~r/still have no monitor after 5 passes .*#{version.id}/
     end
   end
 end
