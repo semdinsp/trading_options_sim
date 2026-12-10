@@ -622,4 +622,61 @@ defmodule TradingOptionsSimWeb.MCPIntegrationTest do
     refute conn.resp_body =~ "failed to update notes"
     assert Sim.get_strategy_version!(version.id).notes == long
   end
+
+  # trading_signal's daily pull: Accept application/json only (no SSE),
+  # with a read-only token.
+  test "signal_usage_report answers a read-only token as JSON", %{conn: conn} do
+    {:ok, strategy} = Sim.create_strategy(%{name: "Usage MCP Strategy"})
+
+    {:ok, version} =
+      Sim.create_strategy_version(strategy, %{
+        version: 1,
+        rules: %{"entry" => %{"signal" => "sector_xli_trend", "op" => "gt", "value" => 0}},
+        position_sizing: %{"method" => "fixed_qty", "qty" => 1}
+      })
+
+    {:ok, {raw, _token}} = Sim.create_api_token("trading_signal-usage-test", ["mcp:read"])
+
+    conn =
+      conn
+      |> put_req_header("authorization", "Bearer #{raw}")
+      |> put_req_header("accept", "application/json")
+      |> post("/mcp", %{
+        "jsonrpc" => "2.0",
+        "id" => 1,
+        "method" => "initialize",
+        "params" => %{
+          "protocolVersion" => "2025-03-26",
+          "capabilities" => %{},
+          "clientInfo" => %{"name" => "trading_signal", "version" => "1.0"}
+        }
+      })
+
+    session = session_id(conn)
+    assert session
+
+    conn =
+      build_conn()
+      |> put_req_header("authorization", "Bearer #{raw}")
+      |> put_req_header("accept", "application/json")
+      |> put_req_header("mcp-session-id", session)
+      |> post("/mcp", %{
+        "jsonrpc" => "2.0",
+        "id" => 2,
+        "method" => "tools/call",
+        "params" => %{"name" => "signal_usage_report", "arguments" => %{}}
+      })
+
+    assert conn.status == 200
+    body = Jason.decode!(conn.resp_body)
+    refute body["result"]["isError"]
+    [%{"type" => "text", "text" => text} | _] = body["result"]["content"]
+    report = Jason.decode!(text)
+
+    assert report["app"] == "trading_options_sim"
+    assert report["schema_version"] == 1
+
+    assert %{"signal_refs" => ["sector_xli_trend"], "trades" => %{}} =
+             Enum.find(report["strategies"], &(&1["version_id"] == version.id))
+  end
 end

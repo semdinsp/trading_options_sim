@@ -16,7 +16,7 @@ defmodule TradingOptionsSim.MCP.Server do
   Read-only, no scope requirement — a valid, non-revoked token of any
   scope can call them: `list_strategies`, `get_strategy`,
   `list_strategy_versions`, `list_target_pools`, `get_target_pool`,
-  `list_tags`.
+  `list_tags`, `signal_usage_report` (trading_signal's daily usage pull).
 
   Read-only, requiring `"runs:read"` (matching the REST
   `GET /api/v1/runs` endpoint's own scope): `list_sim_runs`.
@@ -74,6 +74,7 @@ defmodule TradingOptionsSim.MCP.Server do
   component(TradingOptionsSim.MCP.Tools.ListTargetPools)
   component(TradingOptionsSim.MCP.Tools.GetTargetPool)
   component(TradingOptionsSim.MCP.Tools.ListTags)
+  component(TradingOptionsSim.MCP.Tools.SignalUsageReport)
   component(TradingOptionsSim.MCP.Tools.CreateStrategy)
   component(TradingOptionsSim.MCP.Tools.CreateStrategyVersion)
   component(TradingOptionsSim.MCP.Tools.ForkVersion)
