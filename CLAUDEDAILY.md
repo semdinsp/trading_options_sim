@@ -53,7 +53,8 @@ stops matching the app, fix the file in the same PR.
 | Time | What runs | Notes |
 |---|---|---|
 | 07:00 | `QuarantineEligibilityWorker` (Oban cron) | Counts yesterday's quarantine days, auto-promotes discovery → quarantine, auto-retires failing quarantine versions. |
-| 13:00 (weekdays) | `ContractRollWorker` (Oban cron) | Moves flat monitors whose contract is inside its expiry window (DTE ≤ 1), or whose `atm_offset` strike has drifted 2+ strike-grid steps from today's target (since 2026-11-23, to share IBKR lines), onto a fresh contract; deactivates a version whose pinned `fixed_expiry` is spent. |
+| 13:00 (weekdays) | `ContractRollWorker` (Oban cron) | Moves flat monitors whose contract is inside its expiry window (DTE ≤ 1), or whose `atm_offset` strike has drifted 2+ strike-grid steps from today's target (since 2026-11-23, to share IBKR lines), onto a fresh contract; deactivates a version whose pinned `fixed_expiry` is spent. It looks the new contract up first: if the lookup fails for a reason that may clear (no pre-market spot, hub unavailable), the monitor stays on its old contract ("kept"). |
+| 14:45 (weekdays, only if 13:00 kept monitors) | `ContractRollWorker` retry (one-shot Oban job, args `retry`) | Retries just the kept symbols after the open. Anything still kept waits for the next morning's roll. |
 | 13:30 | US options market opens (EDT; 14:30 during EST) | |
 | ~19:49 | `EodCloser` flattens open positions | 11 min before each exchange's close. Versions with `overnight_hold: true` are exempt. |
 | 20:00 | Market closes (EDT; 21:00 during EST) | |
@@ -182,7 +183,7 @@ Expect, all `completed`:
 - yesterday's 21:00 `PerformanceSnapshotWorker`
 - yesterday's 21:15 `ExperimentSnapshotWorker` (its log line gives snapshots written and any that failed)
 - today's 07:00 `QuarantineEligibilityWorker`
-- today's 13:00 `ContractRollWorker` (weekdays; if the routine runs before 13:00, yesterday's). Its log line says how many monitors it rolled and which versions it deactivated.
+- today's 13:00 `ContractRollWorker` (weekdays; if the routine runs before 13:00, yesterday's). Its log line says how many monitors it rolled, which it kept on their old contract (and why), and which versions it deactivated. If it kept any, expect a 14:45 retry job with a `(retry)` log line; a symbol kept by both is still on its old contract and needs a look (re-activate after the open, or check the hub has its spot).
 
 | You see | Meaning | Do |
 |---|---|---|
