@@ -222,9 +222,22 @@ defmodule TradingOptionsSim.SimActivator do
   there never enters again, see `ContractMonitor`).
 
   - `:none` -- nothing to roll.
-  - `{:rolled, symbols}` -- each stale monitor was stopped (its open
-    no-entry run closed as `"manual_no_entry"`, a non-trade) and the
-    symbol re-resolved from the leg config, as a fresh activation would.
+  - `{:rolled, symbols, kept}` -- for each stale monitor the symbol was
+    re-resolved from the leg config first, as a fresh activation would.
+    Where that gave a new contract, the old monitor was stopped (its
+    open no-entry run closed as `"manual_no_entry"`, a non-trade) and
+    one started on the new contract: those symbols are in `symbols`.
+    Where the lookup failed for a reason that may clear (no spot before
+    the open, hub unavailable or unreachable), or returned the same
+    contract, or the monitor entered a position while the lookup ran,
+    the old monitor was left running on its old contract: those are in
+    `kept` as `{symbol, reason}`. A lookup that failed for good (no
+    listed contract, unsupported leg config), or an old contract already
+    past its expiry date, stops the monitor as before. Before 2026-12-11 the
+    monitor was stopped first, so a failed lookup left the symbol with
+    no monitor at all until someone re-activated it (XLF on six
+    versions and GOOGL on one, after the 13:00 UTC roll found no
+    pre-market spot).
   - `{:deactivated, count}` -- the leg config pins an expiry
     (`fixed_expiry`) that is itself inside the window, so re-resolving
     would only return the dead contract again. Once every monitor is
@@ -243,10 +256,18 @@ defmodule TradingOptionsSim.SimActivator do
   too, onto a freshly resolved contract (see `flat_and_drifted?/2`).
 
   A monitor holding a position is never touched.
+
+  `opts[:only]` limits the roll to those symbols (the after-open retry
+  for monitors an earlier roll kept).
   """
-  @spec roll_expiring(StrategyVersion.t()) ::
-          :none | :waiting | {:rolled, [String.t()]} | {:deactivated, non_neg_integer()}
-  def roll_expiring(%StrategyVersion{} = version) do
+  @spec roll_expiring(StrategyVersion.t(), keyword()) ::
+          :none
+          | :waiting
+          | {:rolled, [String.t()], [{String.t(), term()}]}
+          | {:deactivated, non_neg_integer()}
+  def roll_expiring(%StrategyVersion{} = version, opts \\ []) do
+    only = Keyword.get(opts, :only)
+
     monitors =
       version.id
       |> ContractMonitor.monitors_for_version()
@@ -259,6 +280,9 @@ defmodule TradingOptionsSim.SimActivator do
         flat_and_expiring?(snap) or flat_and_due?(snap, roll_at, version.option_leg_config) or
           flat_and_drifted?(snap, version.option_leg_config)
       end)
+      # Filter the stale set, not the monitors: the pinned-expiry branch
+      # below compares the two to know every monitor is flat.
+      |> Enum.filter(fn {symbol, _pid, _snap} -> is_nil(only) or symbol in only end)
 
     cond do
       stale == [] ->
@@ -278,13 +302,17 @@ defmodule TradingOptionsSim.SimActivator do
         end
 
       true ->
-        {:rolled, Enum.flat_map(stale, &roll_monitor(version, &1))}
+        outcomes = Enum.map(stale, &roll_monitor(version, &1))
+        rolled = for {:rolled, symbol} <- outcomes, do: symbol
+        kept = for {:kept, symbol, reason} <- outcomes, do: {symbol, reason}
+        {:rolled, rolled, kept}
     end
   end
 
+  # Resolves the new contract BEFORE stopping the old monitor, so a
+  # lookup that fails leaves the symbol trading its old contract rather
+  # than with no monitor at all.
   defp roll_monitor(version, {symbol, pid, snap}) do
-    stop_monitor(pid, Sim.list_open_sim_runs(version))
-
     member =
       version.target_pool_id
       |> Sim.get_target_pool!()
@@ -292,18 +320,107 @@ defmodule TradingOptionsSim.SimActivator do
       |> Enum.find(&(&1.symbol == symbol))
 
     if member do
-      result = start_single_leg_member(version, member)
-
-      Logger.info(
-        "SimActivator: rolled #{version.id} #{symbol} off #{snap.expiry} " <>
-          "#{Decimal.to_string(snap.strike)}#{snap.right}: #{inspect(roll_result(result))}"
-      )
-
-      [symbol]
+      roll_member(version, member, pid, snap)
     else
-      # The symbol left the pool: stopping the monitor was the whole job.
-      []
+      # The symbol left the pool: stopping the monitor is the whole job.
+      stop_monitor(pid, Sim.list_open_sim_runs(version))
+      :dropped
     end
+  end
+
+  # Lookup failures that may clear later in the day: keep the old
+  # monitor for a later roll. Anything else is an answer ("no such
+  # contract", a config that can't resolve), and keeping a monitor on a
+  # dying contract for it would only repeat the failed lookups every day.
+  @transient_resolve_errors [:no_spot, :hub_unavailable, :hub_unreachable]
+
+  defp roll_member(version, member, pid, snap) do
+    case resolve_for_symbol(member.symbol, version.option_leg_config) do
+      {:ok, contract} ->
+        cond do
+          same_contract?(Map.put(contract, :symbol, member.symbol), snap) ->
+            Logger.info(
+              "SimActivator: #{version.id} #{member.symbol} resolved to its current contract; nothing to roll"
+            )
+
+            {:kept, member.symbol, :same_contract}
+
+          entered?(pid) ->
+            keep_monitor(version, member.symbol, snap, :entered)
+
+          true ->
+            replace_monitor(version, member, pid, snap, contract)
+        end
+
+      {:error, reason} ->
+        if reason in @transient_resolve_errors and not expired?(snap) do
+          keep_monitor(version, member.symbol, snap, reason)
+        else
+          stop_monitor(pid, Sim.list_open_sim_runs(version))
+
+          Logger.warning(
+            "SimActivator: stopped #{version.id} #{member.symbol} on #{snap.expiry} " <>
+              "#{Decimal.to_string(snap.strike)}#{snap.right} -- no new contract (#{inspect(reason)})"
+          )
+
+          :dropped
+        end
+    end
+  end
+
+  # The flat check in roll_expiring/2 ran before the hub lookup, which can
+  # take seconds; after the open the monitor may have entered since.
+  defp entered?(pid) do
+    case safe_snapshot(pid) do
+      %{position_open?: false} -> false
+      _ -> true
+    end
+  end
+
+  defp expired?(%{expiry: expiry}) when is_binary(expiry),
+    do: ContractMonitor.days_to_expiry(expiry) < 0
+
+  defp expired?(_snap), do: false
+
+  defp replace_monitor(version, member, pid, snap, contract) do
+    stop_monitor(pid, Sim.list_open_sim_runs(version))
+
+    # stop_monitor finds the old run through the monitor's snapshot; if
+    # that call failed, the run is still open. Never open a second run
+    # beside it (the 2026-09-24 orphan pattern): close it if it never
+    # entered, or resume it, position and old contract, if it did.
+    case open_run_for_symbol(version, member.symbol) do
+      %SimRun{entry_at: nil} = run ->
+        Sim.close_run_without_entry(run, "manual_no_entry")
+        start_rolled(version, member, snap, contract)
+
+      %SimRun{} = run ->
+        resume_run(version, member, run)
+        keep_monitor(version, member.symbol, snap, :stop_incomplete)
+
+      nil ->
+        start_rolled(version, member, snap, contract)
+    end
+  end
+
+  defp start_rolled(version, member, snap, contract) do
+    result = start_for_member(version, member, contract)
+
+    Logger.info(
+      "SimActivator: rolled #{version.id} #{member.symbol} off #{snap.expiry} " <>
+        "#{Decimal.to_string(snap.strike)}#{snap.right}: #{inspect(roll_result(result))}"
+    )
+
+    {:rolled, member.symbol}
+  end
+
+  defp keep_monitor(version, symbol, snap, reason) do
+    Logger.warning(
+      "SimActivator: not rolling #{version.id} #{symbol} (#{inspect(reason)}); keeping its " <>
+        "monitor on #{snap.expiry} #{Decimal.to_string(snap.strike)}#{snap.right} until a later roll"
+    )
+
+    {:kept, symbol, reason}
   end
 
   defp roll_result(pid) when is_pid(pid) do

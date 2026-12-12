@@ -859,7 +859,7 @@ defmodule TradingOptionsSim.SimActivatorTest do
       assert ContractMonitor.snapshot(old_pid).expiry == et_expiry(1)
       ref = Process.monitor(old_pid)
 
-      assert {:rolled, ["ROLL1"]} = SimActivator.roll_expiring(version)
+      assert {:rolled, ["ROLL1"], []} = SimActivator.roll_expiring(version)
 
       assert_receive {:DOWN, ^ref, :process, ^old_pid, _}, 1_000
       assert %{status: "closed", exit_reason: "manual_no_entry"} = Sim.get_sim_run!(stale_run.id)
@@ -933,7 +933,7 @@ defmodule TradingOptionsSim.SimActivatorTest do
       stale_run = run_on(version, "ROLL8", et_expiry(25))
       {:ok, [_pid], []} = SimActivator.activate(version)
 
-      assert {:rolled, ["ROLL8"]} = SimActivator.roll_expiring(version)
+      assert {:rolled, ["ROLL8"], []} = SimActivator.roll_expiring(version)
       assert %{exit_reason: "manual_no_entry"} = Sim.get_sim_run!(stale_run.id)
       assert [%{expiry: "20271231"}] = Sim.list_open_sim_runs(version)
     end
@@ -999,6 +999,80 @@ defmodule TradingOptionsSim.SimActivatorTest do
       assert ContractMonitor.monitors_for_version(version.id) == [{"ROLL13", pid}]
     end
 
+    # 2026-12-11: the 13:00 UTC roll stopped XLF and GOOGL monitors, then
+    # found no pre-market spot to resolve their new contracts, and left
+    # those symbols with no monitor all day. The lookup now runs first.
+    #
+    # An atm_offset config needs the hub for spot, and there is no hub in
+    # tests, so its lookup fails the transient way (as a missing spot
+    # would before the open).
+    defp hub_dependent_config do
+      %{
+        "expiry_selection" => "dte_target",
+        "dte_target" => 45,
+        "strike_selection" => "atm_offset",
+        "strike_offset" => 0,
+        "right" => "C"
+      }
+    end
+
+    test "keeps the old monitor and its run when the lookup fails for a reason that may clear" do
+      pool = pool_fixture(["ROLL14"])
+      version = version_fixture(%{target_pool_id: pool.id, option_leg_config: fixed_leg_config()})
+      stale_run = run_on(version, "ROLL14", et_expiry(1))
+      {:ok, [pid], []} = SimActivator.activate(version)
+
+      hub_down = %{version | option_leg_config: hub_dependent_config()}
+
+      assert {:rolled, [], [{"ROLL14", reason}]} = SimActivator.roll_expiring(hub_down)
+      assert reason in [:no_spot, :hub_unavailable, :hub_unreachable]
+      assert Process.alive?(pid)
+      assert ContractMonitor.monitors_for_version(version.id) == [{"ROLL14", pid}]
+      assert %{status: "open"} = Sim.get_sim_run!(stale_run.id)
+    end
+
+    test "stops the monitor, as before, when the lookup fails for good" do
+      pool = pool_fixture(["ROLL15"])
+      version = version_fixture(%{target_pool_id: pool.id, option_leg_config: fixed_leg_config()})
+      stale_run = run_on(version, "ROLL15", et_expiry(1))
+      {:ok, [pid], []} = SimActivator.activate(version)
+      ref = Process.monitor(pid)
+
+      unresolvable = %{version | option_leg_config: %{"strike_selection" => "fixed_strike"}}
+
+      assert {:rolled, [], []} = SimActivator.roll_expiring(unresolvable)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _}, 1_000
+      assert %{status: "closed", exit_reason: "manual_no_entry"} = Sim.get_sim_run!(stale_run.id)
+    end
+
+    test "stops a monitor whose contract has already expired even when the lookup may clear" do
+      pool = pool_fixture(["ROLL16"])
+      version = version_fixture(%{target_pool_id: pool.id, option_leg_config: fixed_leg_config()})
+      run_on(version, "ROLL16", et_expiry(-1))
+      {:ok, [pid], []} = SimActivator.activate(version)
+      ref = Process.monitor(pid)
+
+      hub_down = %{version | option_leg_config: hub_dependent_config()}
+
+      assert {:rolled, [], []} = SimActivator.roll_expiring(hub_down)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _}, 1_000
+    end
+
+    test "only: limits the roll to the given symbols" do
+      pool = pool_fixture(["ROLL17", "ROLL18"])
+      version = version_fixture(%{target_pool_id: pool.id, option_leg_config: fixed_leg_config()})
+      run_on(version, "ROLL17", et_expiry(1))
+      run_on(version, "ROLL18", et_expiry(1))
+      {:ok, _pids, []} = SimActivator.activate(version)
+
+      assert {:rolled, ["ROLL18"], []} = SimActivator.roll_expiring(version, only: ["ROLL18"])
+
+      assert [%{expiry: expiry17}] =
+               Enum.filter(Sim.list_open_sim_runs(version), &(&1.symbol == "ROLL17"))
+
+      assert expiry17 == et_expiry(1)
+    end
+
     test "roll_expiring_contracts/0 reports only the versions it acted on" do
       pool = pool_fixture(["ROLL8"])
       version = version_fixture(%{target_pool_id: pool.id, option_leg_config: fixed_leg_config()})
@@ -1014,7 +1088,7 @@ defmodule TradingOptionsSim.SimActivatorTest do
 
       results = SimActivator.roll_expiring_contracts()
 
-      assert {version.id, {:rolled, ["ROLL8"]}} in results
+      assert {version.id, {:rolled, ["ROLL8"], []}} in results
       refute List.keymember?(results, quiet.id, 0)
     end
   end
