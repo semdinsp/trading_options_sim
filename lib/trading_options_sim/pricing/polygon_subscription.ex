@@ -367,7 +367,7 @@ defmodule TradingOptionsSim.Pricing.PolygonSubscription do
   # raise there would kill a live subscription holder on an unrelated
   # node event. nil never equals a real node name.
   defp call_hub(fun, args) do
-    case IbPortfolio.HubClient.call_hub(
+    case TradingOptionsSim.Hub.Guard.call_hub(
            TradingOptionsSim.HubClient,
            TradingHub.Polygon.WebSocketClient,
            fun,

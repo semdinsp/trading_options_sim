@@ -235,7 +235,7 @@ defmodule TradingOptionsSim.ContractSelector do
   @hub_call_timeout_ms 15_000
 
   defp call_hub(module, fun, args) do
-    case IbPortfolio.HubClient.call_hub(
+    case TradingOptionsSim.Hub.Guard.call_hub(
            TradingOptionsSim.HubClient,
            module,
            fun,

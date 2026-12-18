@@ -10,6 +10,18 @@ See `AGENTS.md` in this directory for Phoenix v1.8 / LiveView / Ecto / HEEx conv
 
 Every experiment (any comparison of two or more strategy versions used to decide something: forks, A/B, exit/stop/filter tests, grids, screens) is registered with track_experiment **before its arms trade**. Its decision rule goes in `analysis_spec`, and its results come from snapshots, not from tags, notes, markdown or memory. See the `track-experiment` skill.
 
+### No orders: trading_options_sim never trades for real
+
+This app is paper-only. Only trading_live sends orders to trading_hub,
+because it has the risk controls (position and loss limits, kill switch).
+Every call to trading_hub goes through `TradingOptionsSim.Hub.Guard.call_hub/5`,
+which allows only market-data and contract-lookup calls and refuses anything
+else without sending it. `TradingOptionsSim.NoOrdersGuardTest` fails on any
+other route to the hub (a direct `IbPortfolio.HubClient` call, an order API
+name, `:erpc`/`:rpc` to the hub, a broadcast on the hub's bus). Don't add an
+order path here; if a strategy should trade, promote it and export it to
+trading_live, or draft a prompt for trading_live's session.
+
 ### PubSub: consumers subscribe on a remote app's PubSub, never broadcast on it
 
 This app starts local `Phoenix.PubSub` servers under two *other* apps' names

@@ -116,7 +116,7 @@ defmodule TradingOptionsSim.Pricing.HubLineSweep do
   end
 
   defp default_call(function, args, timeout) do
-    IbPortfolio.HubClient.call_hub(
+    TradingOptionsSim.Hub.Guard.call_hub(
       TradingOptionsSim.HubClient,
       TradingHub.MarketData.Manager,
       function,
