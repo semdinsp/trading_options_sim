@@ -44,24 +44,12 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
   @retired_reasons ~w(manual failed_quarantine abandoned lifecycle_review)
   @sources ~w(native promoted_from_trading_system)
 
-  # Ported from trading_live's own LiveStrategySettings.after_hours_policy
-  # (confirmed by reading that schema directly) — same four values, same
-  # order. "regular_and_extended"/"extended_only" are honest no-ops today,
-  # not silently broken: trading_live itself has no real extended-hours
-  # (pre-market/after-hours) session data to check against either (see
-  # that app's own transmission_allowed?/1 and its code comment), so
-  # ContractMonitor.session_open?/1 degrades "regular_and_extended" to
-  # exactly "regular_hours_only"'s check and fails "extended_only" closed
-  # — matching trading_live's own documented behavior exactly, not a gap
-  # unique to this app.
-  @trading_hours_policies ~w(regular_hours_only regular_and_extended extended_only unrestricted)
-
-  @trading_hours_policy_labels %{
-    "regular_hours_only" => "Regular Hours Only",
-    "regular_and_extended" => "Regular + Extended",
-    "extended_only" => "Extended Hours Only",
-    "unrestricted" => "Unrestricted (24h)"
-  }
+  # IBKR's three trading sessions, the same values trading_live stores as
+  # after_hours_policy (see TradingOptionsSim.TradingSessions). Options
+  # trade only in the regular session, so ContractMonitor.session_open?/1
+  # gates every value on it; the setting is recorded and exported so
+  # trading_live copies it at promotion.
+  @trading_hours_policies TradingOptionsSim.TradingSessions.policies()
 
   @option_rights ~w(C P either)
   # Same rule as @strike_selections: resolvable values only. "fixed" and
@@ -136,7 +124,7 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
     # Operator-adjustable trading-hours/overnight settings — see
     # trading_hours_policies/0's own doc for the value set, and
     # ContractMonitor.session_open?/1 / EodCloser for enforcement.
-    field :trading_hours_policy, :string, default: "regular_hours_only"
+    field :trading_hours_policy, :string, default: "regular_hours"
     field :overnight_hold, :boolean, default: false
 
     # Operator override for the entry delay in minutes, changeable on a
@@ -179,7 +167,7 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
 
   @doc "Human-readable label for one `trading_hours_policy` value — the dropdown's own option text."
   @spec trading_hours_policy_label(String.t()) :: String.t()
-  def trading_hours_policy_label(policy), do: Map.fetch!(@trading_hours_policy_labels, policy)
+  def trading_hours_policy_label(policy), do: TradingOptionsSim.TradingSessions.label(policy)
 
   @doc """
   Builds a new strategy version. Never mutated in place once created —
@@ -261,9 +249,26 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
   def operational_changeset(strategy_version, attrs) do
     strategy_version
     |> cast(attrs, [:trading_hours_policy, :overnight_hold, :entry_delay_minutes])
+    |> normalize_trading_hours_policy()
     |> validate_inclusion(:trading_hours_policy, @trading_hours_policies)
     |> validate_number(:entry_delay_minutes, greater_than_or_equal_to: 0)
     |> check_constraint(:entry_delay_minutes, name: :entry_delay_minutes_non_negative)
+  end
+
+  # An old name (regular_hours_only, regular_and_extended, extended_only,
+  # unrestricted) is still accepted from API callers and stored as its
+  # new one; anything unknown is left as given so validation rejects it.
+  defp normalize_trading_hours_policy(changeset) do
+    case get_change(changeset, :trading_hours_policy) do
+      nil ->
+        changeset
+
+      policy ->
+        case TradingOptionsSim.TradingSessions.normalize(policy) do
+          nil -> changeset
+          new -> put_change(changeset, :trading_hours_policy, new)
+        end
+    end
   end
 
   @doc """

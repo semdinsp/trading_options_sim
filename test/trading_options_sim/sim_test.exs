@@ -353,11 +353,11 @@ defmodule TradingOptionsSim.SimTest do
   end
 
   describe "update_trading_hours_settings/2" do
-    test "defaults to regular_hours_only and overnight_hold false" do
+    test "defaults to regular_hours and overnight_hold false" do
       strategy = strategy_fixture()
       version = version_fixture(strategy)
 
-      assert version.trading_hours_policy == "regular_hours_only"
+      assert version.trading_hours_policy == "regular_hours"
       assert version.overnight_hold == false
     end
 
@@ -367,10 +367,27 @@ defmodule TradingOptionsSim.SimTest do
 
       assert {:ok, updated} =
                Sim.update_trading_hours_settings(version, %{
-                 trading_hours_policy: "unrestricted"
+                 trading_hours_policy: "extended_23_5"
                })
 
-      assert updated.trading_hours_policy == "unrestricted"
+      assert updated.trading_hours_policy == "extended_23_5"
+    end
+
+    test "stores an old policy name as its IBKR session" do
+      strategy = strategy_fixture()
+      version = version_fixture(strategy)
+
+      for {old, new} <- [
+            {"regular_hours_only", "regular_hours"},
+            {"regular_and_extended", "extended_23_5"},
+            {"extended_only", "regular_hours"},
+            {"unrestricted", "trading_24_7"}
+          ] do
+        assert {:ok, updated} =
+                 Sim.update_trading_hours_settings(version, %{trading_hours_policy: old})
+
+        assert updated.trading_hours_policy == new
+      end
     end
 
     test "rejects an invalid trading_hours_policy" do
@@ -389,7 +406,7 @@ defmodule TradingOptionsSim.SimTest do
 
       assert {:ok, updated} = Sim.update_trading_hours_settings(version, %{overnight_hold: true})
       assert updated.overnight_hold == true
-      assert updated.trading_hours_policy == "regular_hours_only"
+      assert updated.trading_hours_policy == "regular_hours"
     end
   end
 

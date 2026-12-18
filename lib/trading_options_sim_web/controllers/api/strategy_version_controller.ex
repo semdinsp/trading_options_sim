@@ -277,7 +277,7 @@ defmodule TradingOptionsSimWeb.Api.StrategyVersionController do
   end
 
   @doc """
-  POST /api/v1/versions/:id/trading_hours {"trading_hours_policy": "unrestricted", "overnight_hold": true}
+  POST /api/v1/versions/:id/trading_hours {"trading_hours_policy": "extended_23_5", "overnight_hold": true}
 
   Either key may be omitted — see `StrategyVersion.operational_changeset/2`'s
   own doc for why this is a separate, deliberate-exception changeset

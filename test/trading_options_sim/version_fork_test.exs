@@ -55,7 +55,7 @@ defmodule TradingOptionsSim.VersionForkTest do
     {:ok, source} =
       Sim.update_trading_hours_settings(source, %{
         overnight_hold: true,
-        trading_hours_policy: "unrestricted",
+        trading_hours_policy: "trading_24_7",
         entry_delay_minutes: 12
       })
 

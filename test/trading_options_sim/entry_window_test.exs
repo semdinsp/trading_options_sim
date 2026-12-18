@@ -222,16 +222,16 @@ defmodule TradingOptionsSim.EntryWindowTest do
   end
 
   describe "no entries after today's close" do
-    # "unrestricted" skips the session-hours check, so only the close
-    # guard stands between it and an after-close entry -- the gap the
-    # 2026-09-30 20:00:00 UTC QQQ entries went through.
-    test "an unrestricted, non-overnight version does not enter after the close" do
+    # The 2026-09-30 20:00:00 UTC QQQ entries went in after the close under
+    # the old "unrestricted" policy. No policy widens an option's session
+    # now, so the widest one stays out too.
+    test "a trading_24_7, non-overnight version does not enter after the close" do
       ex = exchange()
       :ok = seed_session(ex, 120, -5)
       version = version_fixture()
 
       {:ok, version} =
-        Sim.update_trading_hours_settings(version, %{trading_hours_policy: "unrestricted"})
+        Sim.update_trading_hours_settings(version, %{trading_hours_policy: "trading_24_7"})
 
       pid = start_flat_monitor(version, ex, "AFTERCLOSE1")
       tick(pid, "AFTERCLOSE1")
@@ -239,21 +239,21 @@ defmodule TradingOptionsSim.EntryWindowTest do
       refute ContractMonitor.snapshot(pid).position_open?
     end
 
-    test "an overnight_hold version is not held to the close guard" do
+    test "an overnight_hold, trading_24_7 version does not enter after the close either" do
       ex = exchange()
       :ok = seed_session(ex, 120, -5)
       version = version_fixture()
 
       {:ok, version} =
         Sim.update_trading_hours_settings(version, %{
-          trading_hours_policy: "unrestricted",
+          trading_hours_policy: "trading_24_7",
           overnight_hold: true
         })
 
       pid = start_flat_monitor(version, ex, "AFTERCLOSE2")
       tick(pid, "AFTERCLOSE2")
 
-      assert ContractMonitor.snapshot(pid).position_open?
+      refute ContractMonitor.snapshot(pid).position_open?
     end
   end
 
