@@ -644,12 +644,12 @@ defmodule TradingOptionsSimWeb.Api.StrategyVersionControllerTest do
         conn
         |> token_conn(["strategies:write"])
         |> post(~p"/api/v1/versions/#{version.id}/trading_hours", %{
-          "trading_hours_policy" => "unrestricted",
+          "trading_hours_policy" => "trading_24_7",
           "overnight_hold" => true
         })
 
       body = json_response(conn, 200)
-      assert body["strategy_version"]["trading_hours_policy"] == "unrestricted"
+      assert body["strategy_version"]["trading_hours_policy"] == "trading_24_7"
       assert body["strategy_version"]["overnight_hold"] == true
     end
 
@@ -673,7 +673,7 @@ defmodule TradingOptionsSimWeb.Api.StrategyVersionControllerTest do
         conn
         |> token_conn(["strategies:read"])
         |> post(~p"/api/v1/versions/#{version.id}/trading_hours", %{
-          "trading_hours_policy" => "unrestricted"
+          "trading_hours_policy" => "trading_24_7"
         })
 
       assert json_response(conn, 403)

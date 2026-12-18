@@ -240,7 +240,8 @@ defmodule TradingOptionsSimWeb.StrategyVersionsLiveTest do
 
       {:ok, _view, html} = live(conn, ~p"/strategy_versions")
 
-      assert html =~ "Regular Hours Only"
+      assert html =~ "Regular Hours"
+      assert html =~ "Extended (23/5)"
       assert html =~ "Overnight Hold: Off"
       refute version.overnight_hold
     end
@@ -252,10 +253,10 @@ defmodule TradingOptionsSimWeb.StrategyVersionsLiveTest do
       {:ok, view, _html} = live(conn, ~p"/strategy_versions")
 
       view
-      |> form("#trading-hours-form-#{version.id}", %{"policy" => "unrestricted"})
+      |> form("#trading-hours-form-#{version.id}", %{"policy" => "extended_23_5"})
       |> render_change()
 
-      assert Sim.get_strategy_version!(version.id).trading_hours_policy == "unrestricted"
+      assert Sim.get_strategy_version!(version.id).trading_hours_policy == "extended_23_5"
     end
 
     test "toggling overnight hold flips it on then off", %{conn: conn} do
