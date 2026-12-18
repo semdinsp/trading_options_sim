@@ -35,6 +35,7 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
   import Ecto.Changeset
 
   alias TradingCore.RuleEngine
+  alias TradingCore.TradingSessions
 
   @primary_key {:id, UUIDv7, autogenerate: true}
   @foreign_key_type :binary_id
@@ -45,11 +46,11 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
   @sources ~w(native promoted_from_trading_system)
 
   # IBKR's three trading sessions, the same values trading_live stores as
-  # after_hours_policy (see TradingOptionsSim.TradingSessions). Options
+  # after_hours_policy (see TradingCore.TradingSessions). Options
   # trade only in the regular session, so ContractMonitor.session_open?/1
   # gates every value on it; the setting is recorded and exported so
   # trading_live copies it at promotion.
-  @trading_hours_policies TradingOptionsSim.TradingSessions.policies()
+  @trading_hours_policies TradingSessions.policies()
 
   @option_rights ~w(C P either)
   # Same rule as @strike_selections: resolvable values only. "fixed" and
@@ -167,7 +168,7 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
 
   @doc "Human-readable label for one `trading_hours_policy` value — the dropdown's own option text."
   @spec trading_hours_policy_label(String.t()) :: String.t()
-  def trading_hours_policy_label(policy), do: TradingOptionsSim.TradingSessions.label(policy)
+  def trading_hours_policy_label(policy), do: TradingSessions.label(policy)
 
   @doc """
   Builds a new strategy version. Never mutated in place once created —
@@ -264,7 +265,7 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
         changeset
 
       policy ->
-        case TradingOptionsSim.TradingSessions.normalize(policy) do
+        case TradingSessions.normalize(policy) do
           nil -> changeset
           new -> put_change(changeset, :trading_hours_policy, new)
         end
