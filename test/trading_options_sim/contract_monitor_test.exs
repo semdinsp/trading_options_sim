@@ -1535,7 +1535,7 @@ defmodule TradingOptionsSim.ContractMonitorTest do
     end
 
     test "a separate ask tick does not erase the bid that preceded it" do
-      {pid, run} = enter_with_quote("IBKRQ1", "IBKRQ1_OCC", [])
+      {_pid, run} = enter_with_quote("IBKRQ1", "IBKRQ1_OCC", [])
 
       [fill] = Sim.list_sim_fills(run)
 
@@ -1810,7 +1810,7 @@ defmodule TradingOptionsSim.ContractMonitorTest do
     # catch it: the old definition happened to give plausible-looking
     # absolute values.
     test "fill_slippage is the distance from the mid, not from the model price" do
-      {pid, run} = enter_with_quote("IBKRSLIP1", "IBKRSLIP1_OCC", [])
+      {_pid, run} = enter_with_quote("IBKRSLIP1", "IBKRSLIP1_OCC", [])
 
       [fill] = Sim.list_sim_fills(run)
       snap = fill.pricing_snapshot
