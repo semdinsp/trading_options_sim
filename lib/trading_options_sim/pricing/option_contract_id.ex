@@ -137,7 +137,13 @@ defmodule TradingOptionsSim.Pricing.OptionContractId do
   end
 
   defp default_hub_call(module, fun, args, timeout) do
-    case IbPortfolio.HubClient.call_hub(TradingOptionsSim.HubClient, module, fun, args, timeout) do
+    case TradingOptionsSim.Hub.Guard.call_hub(
+           TradingOptionsSim.HubClient,
+           module,
+           fun,
+           args,
+           timeout
+         ) do
       {:ok, result} -> result
       {:error, reason} -> {:error, reason}
     end

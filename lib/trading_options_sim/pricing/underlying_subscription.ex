@@ -453,7 +453,7 @@ defmodule TradingOptionsSim.Pricing.UnderlyingSubscription do
   # Unwraps HubClient's {:ok, <remote return>} envelope so callers see
   # the remote result directly, same as ContractSelector does.
   defp call_hub(fun, args) do
-    case IbPortfolio.HubClient.call_hub(
+    case TradingOptionsSim.Hub.Guard.call_hub(
            TradingOptionsSim.HubClient,
            TradingHub.MarketData.Manager,
            fun,

@@ -445,7 +445,7 @@ defmodule TradingOptionsSim.Pricing.IBKRLive do
   # Every failure log includes the contract map that was sent, so a
   # rejected or failed subscribe can be diagnosed from the log alone.
   defp do_subscribe_to_hub(occ_symbol, contract) do
-    case IbPortfolio.HubClient.call_hub(
+    case TradingOptionsSim.Hub.Guard.call_hub(
            TradingOptionsSim.HubClient,
            TradingHub.MarketData.Manager,
            :subscribe_symbol,
@@ -496,7 +496,7 @@ defmodule TradingOptionsSim.Pricing.IBKRLive do
   # an accepted, already-documented risk, not one this call can fully
   # close on its own).
   defp unsubscribe_from_hub(occ_symbol, tag \\ nil) do
-    case IbPortfolio.HubClient.call_hub(
+    case TradingOptionsSim.Hub.Guard.call_hub(
            TradingOptionsSim.HubClient,
            TradingHub.MarketData.Manager,
            :unsubscribe_symbol,
