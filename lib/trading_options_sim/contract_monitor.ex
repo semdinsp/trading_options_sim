@@ -2658,7 +2658,7 @@ defmodule TradingOptionsSim.ContractMonitor do
   # mismatch and filling anyway would hide a real configuration bug
   # rather than surface it.
   # trading_hours_policy (IBKR's regular_hours / extended_23_5 /
-  # trading_24_7, see TradingOptionsSim.TradingSessions) does not widen
+  # trading_24_7, see TradingCore.TradingSessions) does not widen
   # this check: options trade only in the regular exchange session, so
   # every policy gates on it, the same as trading_live's
   # TradingSessions.window_open?(policy, session, now, option?: true).
