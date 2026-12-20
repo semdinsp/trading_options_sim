@@ -69,13 +69,14 @@ config :trading_options_sim, dev_routes: true
 
 # trading_hub node to connect to via IbPortfolio.HubClient (see
 # OPTIONS_SIM_ARCHITECTURE_PLAN.md §4c) — same convention trading_live/
-# trading_risk already use.
-config :trading_options_sim, :hub_node, :"trading_hub@Scotts-Mac-mini.local"
+# trading_risk already use. Both trading_hub and trading_signal run on
+# m6-mini (moved from Scotts-Mac-mini), like this app.
+config :trading_options_sim, :hub_node, :"trading_hub@m6-mini.local"
 
 # trading_signal node to connect to via SignalConnection — same
 # convention as :hub_node above, matching trading_live's identical
 # :signal_node config.
-config :trading_options_sim, :signal_node, :"trading_signal@Scotts-Mac-mini.local"
+config :trading_options_sim, :signal_node, :"trading_signal@m6-mini.local"
 
 # Timestamped (local time, no UTC offset shown -- see :utc_log below) but no
 # other metadata. Dev logs go to a file, not the terminal (see
