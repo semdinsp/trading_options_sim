@@ -34,7 +34,7 @@ calls for it, not on your own initiative.
 There are no conclude, abort or import tools on purpose.
 
 **RPC fallback** against the live node. Use one-shot `--rpc-eval` only,
-never `--remsh`. The node name is `trading_option_sim` (no "s"):
+never `--remsh`. The node is `trading_options_sim@m6-mini.local`:
 
 ```elixir
 attrs = %{
@@ -55,7 +55,7 @@ TrackExperiment.preview_attrs(attrs)        # 1. check arms resolve and health i
 ```
 
 Run it as
-`elixir --name debugger_$$@Scotts-Mac-mini.local --cookie $(cat ~/.erlang.cookie) --rpc-eval trading_option_sim@Scotts-Mac-mini.local '<code>'`
+`elixir --name debugger_$$@m6-mini.local --cookie $(cat ~/.erlang.cookie) --rpc-eval trading_options_sim@m6-mini.local '<code>'`
 from this repo's directory (asdf picks the Erlang version there).
 
 ## 3. Choosing the spec

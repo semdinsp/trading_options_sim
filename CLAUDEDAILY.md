@@ -80,11 +80,12 @@ so new forks are running at the open. **Run the close routine** after
 1. **Talk to the running node over RPC from a separate throwaway node.**
    Never start a second instance (`mix run`, `iex -S mix`) and never
    `iex --remsh`: ending a remote shell can stop the real node. The node
-   is registered as **`trading_option_sim`** (no "s"):
+   is registered as **`trading_options_sim`** on **m6-mini.local** (it moved there
+   from Scotts-Mac-mini on 2026-12-20, when it was `trading_option_sim`):
 
    ```sh
-   elixir --name dbg$$@Scotts-Mac-mini.local --cookie $(cat ~/.erlang.cookie) \
-     --rpc-eval trading_option_sim@Scotts-Mac-mini.local '<Elixir code>'
+   elixir --name dbg$$@m6-mini.local --cookie $(cat ~/.erlang.cookie) \
+     --rpc-eval trading_options_sim@m6-mini.local '<Elixir code>'
    ```
 
    Start the eval'd code with `Logger.configure(level: :info)` to hide
@@ -137,7 +138,7 @@ broken app only hides the problem.
 
 ### M0 — Is the app up?
 
-- `epmd -names` lists `trading_option_sim`, and something is listening
+- `epmd -names` lists `trading_options_sim`, and something is listening
   on port 4013.
 - Note the boot time (`:erlang.statistics(:wall_clock)`). A restart
   overnight is normal, but every later step should account for it.
