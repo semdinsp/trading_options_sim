@@ -213,4 +213,20 @@ defmodule TradingOptionsSim.Sim.SimRun do
     |> put_change(:status, "closed")
     |> validate_required([:exit_at, :exit_reason])
   end
+
+  @doc """
+  Contracts bought or sold at entry: the quantity on the run's first entry
+  fill (lowest `leg_index`, the only one on a single-leg run). nil when the
+  run never filled. `sim_fills` must be preloaded.
+  """
+  @spec quantity(%__MODULE__{}) :: integer() | nil
+  def quantity(%__MODULE__{sim_fills: fills}) when is_list(fills) do
+    fills
+    |> Enum.filter(&(&1.kind == "entry"))
+    |> Enum.min_by(&(&1.leg_index || 0), fn -> nil end)
+    |> case do
+      nil -> nil
+      fill -> fill.quantity
+    end
+  end
 end

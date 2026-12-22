@@ -139,6 +139,14 @@ defmodule TradingOptionsSimWeb.Api.StrategyVersionController do
   life. trading_live reads it at promotion review. A version with no
   scored runs gets `has_edge: false` and empty lists. 404 for an
   unknown id.
+
+  `buckets` holds only the buckets meeting the floor, and their `lcb95`
+  is the Bonferroni-adjusted bound (z = `z`). `all_buckets` holds every
+  bucket with trading_system's field names: `meets_floor`,
+  `sd_session_r`, `lcb95_adjusted` (= `lcb95`) and `lcb95_unadjusted`
+  (z = 1.645). trading_system's `lcb95` is the unadjusted bound, so
+  read `lcb95_adjusted` / `lcb95_unadjusted` rather than `lcb95` when
+  comparing apps; `lcb95` keeps its meaning here for now.
   """
   def regime_edge(conn, %{"id" => id}) do
     with {:ok, uuid} <- Ecto.UUID.cast(id),
@@ -153,8 +161,10 @@ defmodule TradingOptionsSimWeb.Api.StrategyVersionController do
           window: nil,
           overall: nil,
           k: 0,
+          z: nil,
           edges: [],
-          buckets: []
+          buckets: [],
+          all_buckets: []
         })
 
       json(conn, result)

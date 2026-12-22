@@ -113,6 +113,39 @@ defmodule TradingOptionsSimWeb.Api.RunControllerTest do
       assert body["sim_run"]["symbol"] == "AAPL"
     end
 
+    test "serializes sizing, risk and scoring fields", %{conn: conn} do
+      version = version_fixture()
+      run = run_fixture(version)
+      at = DateTime.utc_now()
+
+      {:ok, {_fill, run}} =
+        Sim.record_entry_fill(
+          run,
+          %{action: "buy", quantity: 3, fill_price: Decimal.new("2.50"), filled_at: at},
+          %{entry_at: at, entry_price: Decimal.new("2.50"), risk_at_entry: Decimal.new("750")}
+        )
+
+      run |> Ecto.Changeset.change(is_churn: true) |> TradingOptionsSim.Repo.update!()
+      fresh = run_fixture(version)
+
+      show = conn |> token_conn(["runs:read"]) |> get(~p"/api/v1/runs/#{run.id}")
+      body = json_response(show, 200)["sim_run"]
+
+      assert body["quantity"] == 3
+      assert body["multiplier"] == 100
+      assert Decimal.equal?(Decimal.new(body["risk_at_entry"]), 750)
+      assert body["is_churn"] == true
+      assert Map.has_key?(body, "excluded_reason") and body["excluded_reason"] == nil
+
+      index = build_conn() |> token_conn(["runs:read"]) |> get(~p"/api/v1/runs")
+      rows = Map.new(json_response(index, 200)["sim_runs"], &{&1["id"], &1})
+
+      assert %{"quantity" => 3, "is_churn" => true} = rows[run.id]
+
+      assert %{"quantity" => nil, "risk_at_entry" => nil, "is_churn" => false} =
+               rows[fresh.id]
+    end
+
     test "403s without runs:read scope", %{conn: conn} do
       version = version_fixture()
       run = run_fixture(version)

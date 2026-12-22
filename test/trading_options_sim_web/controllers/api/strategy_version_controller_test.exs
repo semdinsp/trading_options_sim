@@ -361,6 +361,33 @@ defmodule TradingOptionsSimWeb.Api.StrategyVersionControllerTest do
       assert body["strategy_version"]["id"] == version.id
       assert body["strategy_version"]["lifecycle_stage"] == "discovery"
     end
+
+    test "includes the strategy name and lineage ids", %{conn: conn} do
+      parent = version_fixture()
+      child = version_fixture(%{parent_version_id: parent.id})
+
+      body =
+        conn
+        |> token_conn(["strategies:read"])
+        |> get(~p"/api/v1/versions/#{child.id}")
+        |> json_response(200)
+
+      assert %{
+               "name" => "Test Strategy",
+               "parent_version_id" => parent_id,
+               "source_trading_system_version_id" => nil
+             } = body["strategy_version"]
+
+      assert parent_id == parent.id
+
+      index =
+        build_conn()
+        |> token_conn(["strategies:read"])
+        |> get(~p"/api/v1/versions")
+        |> json_response(200)
+
+      assert Enum.all?(index["strategy_versions"], &(&1["name"] == "Test Strategy"))
+    end
   end
 
   describe "GET /api/v1/versions/metrics" do

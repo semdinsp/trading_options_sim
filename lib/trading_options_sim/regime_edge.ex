@@ -38,14 +38,22 @@ defmodule TradingOptionsSim.RegimeEdge do
 
   `buckets` is a list of `%{regime_label, n_closes, n_sessions,
   mean_session_r, sd_session_r}` (floats or Decimals; `sd` nil for one
-  session). Returns `%{has_edge, k, z, buckets, edges}`, where `buckets`
-  holds only the buckets meeting the floor (each with `lcb95` and `z`)
-  and `edges` those of them with `lcb95 > 0`, best bound first.
+  session). Returns `%{has_edge, k, z, buckets, all_buckets, edges}`:
+
+    * `buckets`: only the buckets meeting the floor, each with `lcb95`
+      (the Bonferroni-adjusted bound, z = `z`), `z`, and the fields
+      below;
+    * `all_buckets`: every bucket, the floor-meeting ones included, with
+      `meets_floor`, `sd_session_r`, `lcb95_adjusted` (the same bound as
+      `lcb95`) and `lcb95_unadjusted` (plain one-sided z = 1.645).
+      These are trading_system's field names (there `lcb95` is the
+      unadjusted bound); the bounds are nil for a single-session bucket;
+    * `edges`: the floor-meeting buckets with `lcb95 > 0`, best bound
+      first.
   """
   @spec evaluate([map()]) :: map()
   def evaluate(buckets) do
-    qualifying =
-      Enum.filter(buckets, &(&1.n_closes >= @min_closes and &1.n_sessions >= @min_sessions))
+    qualifying = Enum.filter(buckets, &meets_floor?/1)
 
     k = length(qualifying)
     z = if k > 0, do: z_for(k), else: nil
@@ -57,13 +65,17 @@ defmodule TradingOptionsSim.RegimeEdge do
         sd = to_float(b.sd_session_r || 0)
 
         b
-        |> Map.take([:regime_label, :n_closes, :n_sessions])
+        |> described(z)
         |> Map.merge(%{
-          mean_session_r: mean,
           lcb95: mean - z * sd / :math.sqrt(b.n_sessions),
           z: z
         })
       end)
+      |> Enum.sort_by(&{-&1.n_closes, &1.regime_label})
+
+    all_buckets =
+      buckets
+      |> Enum.map(&described(&1, z || z_for(1)))
       |> Enum.sort_by(&{-&1.n_closes, &1.regime_label})
 
     edges =
@@ -71,8 +83,36 @@ defmodule TradingOptionsSim.RegimeEdge do
       |> Enum.filter(&(&1.lcb95 > 0 and &1.regime_label != @uncategorized))
       |> Enum.sort_by(& &1.lcb95, :desc)
 
-    %{has_edge: edges != [], k: k, z: z, buckets: scored, edges: edges}
+    %{
+      has_edge: edges != [],
+      k: k,
+      z: z,
+      buckets: scored,
+      all_buckets: all_buckets,
+      edges: edges
+    }
   end
+
+  # The fields every bucket reports, in trading_system's names.
+  defp described(b, z_adjusted) do
+    mean = to_float(b.mean_session_r)
+    sd = b.sd_session_r && to_float(b.sd_session_r)
+
+    b
+    |> Map.take([:regime_label, :n_closes, :n_sessions])
+    |> Map.merge(%{
+      mean_session_r: mean,
+      sd_session_r: sd,
+      meets_floor: meets_floor?(b),
+      lcb95_adjusted: bound(mean, sd, b.n_sessions, z_adjusted),
+      lcb95_unadjusted: bound(mean, sd, b.n_sessions, z_for(1))
+    })
+  end
+
+  defp meets_floor?(b), do: b.n_closes >= @min_closes and b.n_sessions >= @min_sessions
+
+  defp bound(_mean, nil, _n, _z), do: nil
+  defp bound(mean, sd, n, z), do: mean - z * sd / :math.sqrt(n)
 
   @doc "One-sided critical value after a Bonferroni correction for `k` tests."
   @spec z_for(pos_integer()) :: float()
