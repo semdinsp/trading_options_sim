@@ -366,6 +366,9 @@ defmodule TradingOptionsSimWeb.MCPIntegrationTest do
     assert conn.resp_body =~ "MCPRUN1"
     assert conn.resp_body =~ "watch closely"
     assert conn.resp_body =~ "total_count"
+
+    for key <- ~w(multiplier quantity risk_at_entry is_churn excluded_reason),
+        do: assert(conn.resp_body =~ ~s(\\"#{key}\\":))
   end
 
   test "list_candidate_metrics requires strategies:read scope", %{conn: conn} do

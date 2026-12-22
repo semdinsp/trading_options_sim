@@ -1709,7 +1709,7 @@ defmodule TradingOptionsSim.Sim do
       |> order_by([r], desc: r.inserted_at)
       |> limit(^limit)
       |> offset(^offset)
-      |> preload([:tags, strategy_version: :strategy])
+      |> preload([:tags, :sim_fills, strategy_version: :strategy])
       |> Repo.all()
 
     {runs, total_count}
@@ -2497,8 +2497,10 @@ defmodule TradingOptionsSim.Sim do
       window: %{start: Enum.min(days, Date), end: Enum.max(days, Date)},
       overall: overall,
       k: result.k,
+      z: result.z,
       edges: result.edges,
-      buckets: result.buckets
+      buckets: result.buckets,
+      all_buckets: result.all_buckets
     }
   end
 

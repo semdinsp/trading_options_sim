@@ -7,6 +7,7 @@ defmodule TradingOptionsSimWeb.Api.Serializer do
   """
 
   alias TradingOptionsSim.Sim.Caveat
+  alias TradingOptionsSim.Sim.SimRun
 
   @doc """
   Parses `"limit"`/`"offset"` query-string params (both optional
@@ -54,7 +55,10 @@ defmodule TradingOptionsSimWeb.Api.Serializer do
     %{
       "id" => version.id,
       "strategy_id" => version.strategy_id,
+      "name" => strategy_name(version),
       "version" => version.version,
+      "parent_version_id" => version.parent_version_id,
+      "source_trading_system_version_id" => version.source_trading_system_version_id,
       "params" => version.params,
       "rules" => version.rules,
       "usage_conditions" => version.usage_conditions,
@@ -104,6 +108,10 @@ defmodule TradingOptionsSimWeb.Api.Serializer do
       "strike" => str(run.strike),
       "right" => run.right,
       "multiplier" => run.multiplier,
+      "quantity" => run |> TradingOptionsSim.Repo.preload(:sim_fills) |> SimRun.quantity(),
+      "risk_at_entry" => str(run.risk_at_entry),
+      "is_churn" => run.is_churn,
+      "excluded_reason" => run.excluded_reason,
       "direction" => run.direction,
       "status" => run.status,
       "entry_at" => str(run.entry_at),
@@ -118,6 +126,13 @@ defmodule TradingOptionsSimWeb.Api.Serializer do
       "inserted_at" => str(run.inserted_at)
     }
   end
+
+  # The strategy's name: from the preloaded strategy, else one query
+  # (callers that serialize many versions preload it).
+  defp strategy_name(%{strategy: %TradingOptionsSim.Sim.Strategy{name: name}}), do: name
+
+  defp strategy_name(version),
+    do: TradingOptionsSim.Repo.preload(version, :strategy).strategy.name
 
   def target_pool(pool) do
     %{

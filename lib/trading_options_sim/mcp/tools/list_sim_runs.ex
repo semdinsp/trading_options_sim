@@ -12,6 +12,7 @@ defmodule TradingOptionsSim.MCP.Tools.ListSimRuns do
   alias Anubis.Server.Response
   alias TradingOptionsSim.MCP.CallGuard
   alias TradingOptionsSim.Sim
+  alias TradingOptionsSim.Sim.SimRun
 
   @default_limit 20
 
@@ -75,6 +76,11 @@ defmodule TradingOptionsSim.MCP.Tools.ListSimRuns do
       expiry: run.expiry,
       strike: str(run.strike),
       right: run.right,
+      multiplier: run.multiplier,
+      quantity: SimRun.quantity(run),
+      risk_at_entry: str(run.risk_at_entry),
+      is_churn: run.is_churn,
+      excluded_reason: run.excluded_reason,
       direction: run.direction,
       status: run.status,
       entry_at: run.entry_at,

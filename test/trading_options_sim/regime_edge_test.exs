@@ -45,6 +45,48 @@ defmodule TradingOptionsSim.RegimeEdgeTest do
       assert r.has_edge
     end
 
+    test "all_buckets reports every bucket with trading_system's field names" do
+      r =
+        RegimeEdge.evaluate([
+          bucket("normal|chop", 30, 16, 0.2, 0.4),
+          bucket("calm|down", 40, 12, -0.1, 0.3),
+          bucket("calm|up", 5, 3, 0.9, 0.1),
+          bucket("stressed|up", 1, 1, 0.5, nil)
+        ])
+
+      assert r.k == 2
+      z2 = RegimeEdge.z_for(2)
+
+      assert ["calm|down", "normal|chop", "calm|up", "stressed|up"] ==
+               Enum.map(r.all_buckets, & &1.regime_label)
+
+      by = Map.new(r.all_buckets, &{&1.regime_label, &1})
+      chop = by["normal|chop"]
+      assert chop.meets_floor
+      assert chop.sd_session_r == 0.4
+      assert_in_delta chop.lcb95_adjusted, 0.2 - z2 * 0.4 / 4, 1.0e-9
+      assert_in_delta chop.lcb95_unadjusted, 0.2 - 1.644854 * 0.4 / 4, 1.0e-6
+
+      # The floor-meeting bucket's adjusted bound is the bound `lcb95` holds.
+      assert [%{lcb95: lcb}] = Enum.filter(r.buckets, &(&1.regime_label == "normal|chop"))
+      assert_in_delta lcb, chop.lcb95_adjusted, 1.0e-12
+
+      # Below the floor: listed, flagged, never in buckets or edges.
+      refute by["calm|up"].meets_floor
+      assert_in_delta by["calm|up"].lcb95_adjusted, 0.9 - z2 * 0.1 / :math.sqrt(3), 1.0e-9
+      refute Enum.any?(r.buckets, &(&1.regime_label == "calm|up"))
+
+      # One session: no sd, so no bound.
+      assert %{sd_session_r: nil, lcb95_adjusted: nil, lcb95_unadjusted: nil} = by["stressed|up"]
+    end
+
+    test "with no bucket meeting the floor, all_buckets uses the plain z" do
+      r = RegimeEdge.evaluate([bucket("calm|up", 5, 4, 0.5, 0.2)])
+      assert r.k == 0 and r.z == nil and r.buckets == []
+      assert [%{meets_floor: false, lcb95_adjusted: adj, lcb95_unadjusted: unadj}] = r.all_buckets
+      assert_in_delta adj, unadj, 1.0e-12
+    end
+
     test "no mean-only arm: a high mean with a negative bound is not an edge" do
       r = RegimeEdge.evaluate([bucket("normal|chop", 30, 10, 0.4, 1.5)])
       refute r.has_edge
@@ -235,6 +277,7 @@ defmodule TradingOptionsSim.RegimeEdgeTest do
   test "GET /api/v1/versions/:id/regime_edge" do
     v = version_fixture("RGE Api")
     add_chop_edge_loser(v)
+    add_trades(v, "calm|up", [{1, 50}, {2, 60}, {3, 70}])
 
     {:ok, {raw, _}} =
       Sim.create_api_token("rge-#{System.unique_integer([:positive])}", ["strategies:read"])
@@ -252,6 +295,25 @@ defmodule TradingOptionsSim.RegimeEdgeTest do
     assert body["has_edge"] == true
     assert body["label_basis"] == "entry"
     assert [%{"regime_label" => "normal|chop", "n_sessions" => 16}] = body["edges"]
+
+    # lcb95 keeps its (Bonferroni-adjusted) meaning; the trading_system
+    # names sit alongside it, and all_buckets lists the below-floor bucket.
+    assert length(body["buckets"]) == 2
+    assert_in_delta body["z"], RegimeEdge.z_for(2), 1.0e-9
+
+    for b <- body["buckets"] do
+      assert b["meets_floor"] == true
+      assert is_number(b["sd_session_r"])
+      assert_in_delta b["lcb95"], b["lcb95_adjusted"], 1.0e-12
+      # The fixture's sessions are identical (sd 0), so the bounds tie here;
+      # evaluate/1's tests cover the gap between them.
+      assert b["lcb95_unadjusted"] >= b["lcb95_adjusted"]
+    end
+
+    assert [%{"regime_label" => "calm|up", "meets_floor" => false, "n_closes" => 3}] =
+             Enum.reject(body["all_buckets"], & &1["meets_floor"])
+
+    assert length(body["all_buckets"]) == 3
 
     missing =
       Phoenix.ConnTest.build_conn()
