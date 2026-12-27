@@ -285,10 +285,11 @@ per trade than long R, but both mean net P&L per dollar of capital. The
 85 short runs entered before then were backfilled to the margin basis on
 2026-10-17 (old value kept in `context["risk_at_entry_premium_basis"]`).
 
-**Multi-leg combos** (credit verticals and iron condors, since
-2026-10-18) are a third basis: `r_denominator` `"max_loss"`. The
+**Multi-leg combos** (credit verticals and iron condors since
+2026-10-18, long straddles since 2026-12-28) are a third basis: `r_denominator` `"max_loss"`. The
 version's `option_leg_config["multi_leg"]` names the `structure`
-(`put_credit_spread`, `call_credit_spread`, `iron_condor`); a
+(`put_credit_spread`, `call_credit_spread`, `iron_condor`,
+`long_straddle`); a
 `ComboMonitor` trades all its legs together. A combo run's
 `entry_price`/`exit_price` are the **net credit** per share, its
 `risk_at_entry` is the structure's max loss (width − credit) × 100 × qty,
@@ -297,6 +298,17 @@ The run's own `strike`/`right` are only the primary short leg, so read
 the legs before describing the position. Combos never promote to
 trading_live (`PromotionExport` refuses them). Compare a combo against
 the naked short on the same pool, not against the long control.
+
+A `long_straddle` buys the at-the-money put and call and is the one
+combo with `direction: "long"`: its `entry_price`/`exit_price` are the
+**net debit** and its max loss is that debit. Flat combos are re-resolved
+by the morning contract roll, so their strikes and expiry follow the leg
+config until they enter.
+
+**Time stop:** `params["max_hold_sessions"]` (single-leg and combo)
+closes a position after that many US sessions, exit reason `max_hold`
+(`TradingOptionsSim.HoldLimit`). It needs `overnight_hold: true` to ever
+fire, and `PromotionExport` refuses versions that set it.
 
 **Rank by session, before and after costs** (since 2026-10-22, from
 trading_live's review). `lcb95` above is per *trade*, and same-day
@@ -581,7 +593,7 @@ parent = Sim.get_strategy_version!(parent_id)
   parent_version_id: parent.id,
   generation: (parent.generation || 1) + 1,
   rules: new_rules,
-  params: new_params,            # min_hold_seconds, risk_controls, exit_strategy
+  params: new_params,            # min_hold_seconds, max_hold_sessions, risk_controls, exit_strategy
   option_leg_config: leg_config, # right, expiry_selection, dte_target, strike_selection, strike_offset
   position_sizing: parent.position_sizing,
   direction: parent.direction,
@@ -610,7 +622,8 @@ TradingOptionsSim.SimActivator.activate(v)  # expect {:ok, [pids], []}
   including `multi_leg`; to change the structure, offset or width, use
   the script with a new `option_leg_config["multi_leg"]`
   (`structure`, `short_offset`, `width`; an iron condor uses the same
-  offset and width on both sides). `direction` must be `"short"`.
+  offset and width on both sides). `direction` must be `"short"`, except
+  `long_straddle`, which takes no offset or width and must be `"long"`.
 - The MCP `create_strategy_version` tool **drops `params`**, so it can't
   set holds, stops or exits. Don't use it for forks.
 - Make the script idempotent: skip a name that already exists. Dry-run
