@@ -98,9 +98,10 @@ so new forks are running at the open. **Run the close routine** after
    strategies (M6, M6b, M6c) and the snapshot recovery (C2). Never write
    live data in a step that doesn't say to.
 
-3. **`../trading_core` must be on a clean `main`** before you compile
-   or restart anything. It's a path dependency, so uncommitted work there
-   ships silently into this app.
+3. **Shared libraries are pinned to release tags** in `mix.exs`
+   (`trading_core`, `ib_portfolio`, `trading_contract`, `app_status`), so
+   a sibling checkout's state doesn't affect this app. After pulling a
+   change to a tag, run `mix deps.get` before you compile or restart.
 
 4. **Guard `MonitorRegistry` selects on the key's first element.**
    Every key is a 2-tuple: monitors use `{version_id, contract_or_symbol}`
