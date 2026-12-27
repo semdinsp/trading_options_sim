@@ -358,6 +358,290 @@ defmodule TradingOptionsSim.ComboMonitorTest do
     end
   end
 
+  describe "long straddle" do
+    defp straddle_fixture(params \\ %{}, rules \\ @default_rules) do
+      {:ok, strategy} =
+        Sim.create_strategy(%{name: "Straddle #{System.unique_integer([:positive])}"})
+
+      {:ok, version} =
+        Sim.create_strategy_version(strategy, %{
+          version: 1,
+          direction: "long",
+          position_sizing: %{"method" => "fixed_qty", "qty" => 1},
+          option_leg_config: %{
+            "expiry_selection" => "fixed",
+            "fixed_expiry" => @expiry,
+            "multi_leg" => %{"structure" => "long_straddle"}
+          },
+          rules: rules,
+          params:
+            Map.merge(
+              %{
+                "risk_controls" => %{
+                  "method" => "percent_of_entry",
+                  "stop_loss_percent" => 10,
+                  "take_profit_percent" => 30
+                }
+              },
+              params
+            )
+        })
+
+      version
+    end
+
+    defp start_straddle(version, symbol) do
+      {:ok, run} =
+        Sim.open_sim_run(version, %{
+          symbol: symbol,
+          expiry: @expiry,
+          strike: d("150"),
+          right: "P",
+          direction: "long",
+          structure: "long_straddle"
+        })
+
+      legs = [
+        %{leg_index: 0, right: "P", side: "long", strike: d("150"), expiry: @expiry, ratio: 1},
+        %{leg_index: 1, right: "C", side: "long", strike: d("150"), expiry: @expiry, ratio: 1}
+      ]
+
+      opts = [
+        strategy_version: version,
+        symbol: symbol,
+        sim_run_id: run.id,
+        structure: "long_straddle",
+        legs: legs,
+        exchange: always_open_exchange()
+      ]
+
+      {:ok, pid} =
+        start_supervised(%{
+          id: {ComboMonitor, System.unique_integer([:positive])},
+          start: {ComboMonitor, :start_link, [opts]},
+          restart: :transient
+        })
+
+      {pid, run}
+    end
+
+    test "buys both legs for a net debit, which is its max loss" do
+      {pid, run} = start_straddle(straddle_fixture(), "STR1")
+      tick(pid, "STR1", 150.0)
+
+      [put, call] = fills(run.id, "entry")
+      assert {put.action, call.action} == {"buy", "buy"}
+
+      run = entered(run.id)
+      debit = Decimal.add(put.fill_price, call.fill_price)
+      assert Decimal.equal?(run.entry_price, debit)
+      assert Decimal.equal?(run.risk_at_entry, Decimal.mult(debit, 100))
+
+      # Long levels on the debit: the stop below it, the target above.
+      assert Decimal.lt?(run.stop_loss_price, debit)
+      assert Decimal.gt?(run.take_profit_price, debit)
+
+      snap = ContractMonitor.snapshot(pid)
+      assert snap.direction == "long"
+      assert snap.last_snapshot["run_current_price"] > 0
+      # Long options: gains from vol, loses to time.
+      assert snap.last_snapshot["run_vega"] > 0
+      assert snap.last_snapshot["run_theta"] < 0
+    end
+
+    test "takes profit on a big move, either way" do
+      for {symbol, last} <- [{"STR2", 300.0}, {"STR3", 40.0}] do
+        {pid, run} = start_straddle(straddle_fixture(), symbol)
+        tick(pid, symbol, 150.0)
+        tick(pid, symbol, last)
+
+        run = entered(run.id)
+        assert run.exit_reason == "take_profit"
+        assert Enum.map(fills(run.id, "exit"), & &1.action) == ["sell", "sell"]
+
+        assert Decimal.equal?(
+                 run.realized_pnl,
+                 run.exit_price |> Decimal.sub(run.entry_price) |> Decimal.mult(100)
+               )
+
+        assert Decimal.gt?(run.realized_pnl, 0)
+      end
+    end
+
+    test "stops out when its value falls, at a loss" do
+      {pid, run} = start_straddle(straddle_fixture(), "STR4")
+      tick(pid, "STR4", 150.0)
+      :sys.replace_state(pid, &%{&1 | implied_volatility: 0.05})
+      tick(pid, "STR4", 150.0)
+
+      run = entered(run.id)
+      assert run.exit_reason == "stop_loss"
+      assert Decimal.lt?(run.realized_pnl, 0)
+    end
+
+    test "an expired straddle settles at intrinsic value" do
+      {pid, run} = start_straddle(straddle_fixture(), "STR5")
+      tick(pid, "STR5", 150.0)
+      :sys.replace_state(pid, &%{&1 | expiry: "20200117"})
+      tick(pid, "STR5", 160.0)
+
+      run = entered(run.id)
+      assert run.exit_reason == "expiry"
+      assert Decimal.equal?(run.exit_price, d("10"))
+    end
+
+    test "max_hold_sessions closes it, ahead of min_hold, and not a session early" do
+      params = %{"max_hold_sessions" => 3, "min_hold_seconds" => 90 * 86_400}
+      {pid, run} = start_straddle(straddle_fixture(params), "STR6")
+      tick(pid, "STR6", 150.0)
+
+      tick(pid, "STR6", 150.0)
+      assert ContractMonitor.snapshot(pid).position_open?
+
+      :sys.replace_state(pid, &%{&1 | entered_at: DateTime.add(DateTime.utc_now(), -14, :day)})
+      tick(pid, "STR6", 150.0)
+      assert entered(run.id).exit_reason == "max_hold"
+    end
+
+    test "without max_hold_sessions a long hold stays open" do
+      {pid, _run} = start_straddle(straddle_fixture(), "STR7")
+      tick(pid, "STR7", 150.0)
+      :sys.replace_state(pid, &%{&1 | entered_at: DateTime.add(DateTime.utc_now(), -14, :day)})
+      tick(pid, "STR7", 150.0)
+      assert ContractMonitor.snapshot(pid).position_open?
+    end
+  end
+
+  describe "roll_expiring/2 on combos" do
+    defp rollable(symbol) do
+      {:ok, pool} =
+        Sim.create_target_pool(%{name: "Combo roll #{System.unique_integer([:positive])}"})
+
+      {:ok, _} = Sim.add_target_pool_member(pool, %{symbol: symbol})
+
+      {:ok, version} =
+        version_fixture()
+        |> Ecto.Changeset.change(target_pool_id: pool.id)
+        |> Repo.update()
+
+      {:ok, [pid], _} =
+        activate_on(version, symbol, legs())
+
+      {version, pid}
+    end
+
+    # activate/1 needs the hub to resolve legs, so start from an open flat
+    # run's monitor directly under the app's supervisor.
+    defp activate_on(version, symbol, legs) do
+      {:ok, run} =
+        Sim.open_sim_run(version, %{
+          symbol: symbol,
+          expiry: @expiry,
+          strike: d("145"),
+          right: "P",
+          direction: "short",
+          structure: "put_credit_spread"
+        })
+
+      opts = [
+        strategy_version: version,
+        symbol: symbol,
+        sim_run_id: run.id,
+        structure: "put_credit_spread",
+        legs: legs
+      ]
+
+      {:ok, pid} =
+        DynamicSupervisor.start_child(TradingOptionsSim.MonitorSupervisor, %{
+          id: {:combo, version.id, symbol},
+          start: {ComboMonitor, :start_link, [opts]},
+          restart: :transient
+        })
+
+      on_exit(fn ->
+        with pid when is_pid(pid) <- ComboMonitor.whereis(version.id, symbol),
+             do: DynamicSupervisor.terminate_child(TradingOptionsSim.MonitorSupervisor, pid)
+      end)
+
+      {:ok, [pid], []}
+    end
+
+    defp resolver(short, long, expiry \\ @expiry) do
+      fn _symbol, _config ->
+        [l0, l1] = legs()
+
+        {:ok,
+         %{
+           expiry: expiry,
+           legs: [
+             %{l0 | strike: d(short), expiry: expiry},
+             %{l1 | strike: d(long), expiry: expiry}
+           ]
+         }}
+      end
+    end
+
+    defp strikes(version, symbol) do
+      pid = ComboMonitor.whereis(version.id, symbol)
+      snap = ContractMonitor.snapshot(pid)
+      {snap.expiry, Enum.map(snap.legs, &Decimal.to_string(&1.strike))}
+    end
+
+    test "moves a flat combo whose strikes have drifted, closing its unentered run" do
+      {version, old} = rollable("CRL1")
+      ref = Process.monitor(old)
+
+      assert {:rolled, ["CRL1"], []} =
+               SimActivator.roll_expiring(version, resolve_combo: resolver("165", "160"))
+
+      assert_receive {:DOWN, ^ref, :process, ^old, _}, 1_000
+      assert strikes(version, "CRL1") == {@expiry, ["165", "160"]}
+      assert [%{strike: strike}] = Sim.list_open_sim_runs(version)
+      assert Decimal.equal?(strike, d("165"))
+    end
+
+    test "moves a flat combo to the leg config's newer expiry" do
+      {version, _} = rollable("CRL2")
+
+      assert {:rolled, ["CRL2"], []} =
+               SimActivator.roll_expiring(version,
+                 resolve_combo: resolver("145", "140", "20280121")
+               )
+
+      assert strikes(version, "CRL2") == {"20280121", ["145", "140"]}
+      assert [%{expiry: "20280121"}] = Sim.list_open_sim_runs(version)
+    end
+
+    test "leaves a flat combo alone when its legs haven't moved" do
+      {version, pid} = rollable("CRL3")
+
+      assert SimActivator.roll_expiring(version, resolve_combo: resolver("145", "140")) == :none
+      assert ComboMonitor.whereis(version.id, "CRL3") == pid
+    end
+
+    test "never moves a combo that holds a position" do
+      {version, pid} = rollable("CRL4")
+      tick(pid, "CRL4", 150.0)
+      assert ContractMonitor.snapshot(pid).position_open?
+
+      assert SimActivator.roll_expiring(version, resolve_combo: resolver("165", "160")) == :none
+      assert ComboMonitor.whereis(version.id, "CRL4") == pid
+    end
+
+    test "keeps its contracts when the lookup fails, for the later retry" do
+      {version, pid} = rollable("CRL5")
+
+      for reason <- [:no_spot, :no_listed_contract] do
+        assert {:rolled, [], [{"CRL5", ^reason}]} =
+                 SimActivator.roll_expiring(version,
+                   resolve_combo: fn _, _ -> {:error, reason} end
+                 )
+      end
+
+      assert ComboMonitor.whereis(version.id, "CRL5") == pid
+    end
+  end
+
   describe "promotion" do
     test "a combo is never exported to trading_live, even with valid risk controls" do
       version = version_fixture()

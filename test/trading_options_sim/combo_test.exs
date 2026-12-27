@@ -107,6 +107,42 @@ defmodule TradingOptionsSim.ComboTest do
     end
   end
 
+  describe "long_straddle" do
+    @straddle %{"structure" => "long_straddle"}
+
+    test "is a long put and a long call on the strike nearest spot" do
+      assert [
+               %{leg_index: 0, right: "P", side: "long", strike: 740.0},
+               %{leg_index: 1, right: "C", side: "long", strike: 740.0}
+             ] = Combo.templates("SPY", @straddle, 739.35)
+    end
+
+    test "its net price is the debit, and the debit is its max loss" do
+      legs = Combo.templates("SPY", @straddle, 740.0)
+      debit = Combo.net_price(legs, [Decimal.new("9.50"), Decimal.new("10.50")], "long")
+
+      assert Decimal.equal?(debit, 20)
+      assert {:ok, risk} = Combo.risk_at_entry(legs, Decimal.negate(debit), 100, 1)
+      assert Decimal.equal?(risk, 2000)
+    end
+
+    test "must be long, and takes no offset or width" do
+      config = %{
+        "expiry_selection" => "dte_target",
+        "dte_target" => 90,
+        "multi_leg" => @straddle
+      }
+
+      assert Combo.config_errors(config, "long") == []
+      assert [error] = Combo.config_errors(config, "short")
+      assert error =~ "bought for a debit"
+
+      sized = put_in(config, ["multi_leg", "width"], 5)
+      assert [error] = Combo.config_errors(sized, "long")
+      assert error =~ "does not apply"
+    end
+  end
+
   describe "config_errors/2" do
     test "a valid credit combo has no errors" do
       config = combo_config(%{"structure" => "iron_condor", "short_offset" => 20, "width" => 5})

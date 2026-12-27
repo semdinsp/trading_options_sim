@@ -405,6 +405,7 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
         Map.get(params, "reentry_cooldown_seconds", :absent)
       ) ++
       seconds_errors("stop_arm_seconds", Map.get(params, "stop_arm_seconds", :absent)) ++
+      max_hold_errors(Map.get(params, "max_hold_sessions")) ++
       loss_cooldown_errors(Map.get(params, "reentry_cooldown_after_loss_seconds", :absent)) ++
       stop_trigger_errors(Map.get(params, "stop_trigger", :absent)) ++
       gain_lock_errors(Map.get(params, "gain_lock", :absent), Map.get(params, "risk_controls"))
@@ -415,6 +416,11 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
   defp seconds_errors(_key, :absent), do: []
   defp seconds_errors(_key, secs) when is_integer(secs) and secs >= 0, do: []
   defp seconds_errors(key, _), do: ["#{key} must be a non-negative integer"]
+
+  # TradingOptionsSim.HoldLimit; nil is unlimited, as in trading_pairs.
+  defp max_hold_errors(nil), do: []
+  defp max_hold_errors(n) when is_integer(n) and n > 0, do: []
+  defp max_hold_errors(_), do: ["max_hold_sessions must be a positive integer"]
 
   defp stop_trigger_errors(:absent), do: []
   defp stop_trigger_errors(trigger) when trigger in ["current", "mid_confirmed"], do: []
@@ -609,7 +615,7 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
   end
 
   # A multi_leg combo (TradingOptionsSim.Combo) has its own config
-  # shape, and every supported structure is sold for a credit.
+  # shape, and its structure fixes the direction.
   defp validate_combo(changeset, config) do
     if TradingOptionsSim.Combo.combo?(config) or Map.has_key?(config, "multi_leg") do
       config

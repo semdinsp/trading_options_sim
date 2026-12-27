@@ -1343,7 +1343,9 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
             :if={@entry.snapshot.position_open? && @entry.position.structure}
             class="font-data text-[11px] text-base-content/40 mb-1"
           >
-            Prices below are the combo's NET credit per share (short legs less long legs).
+            {if Combo.direction(@entry.position.structure) == "long",
+              do: "Prices below are the combo's NET debit per share (all legs together).",
+              else: "Prices below are the combo's NET credit per share (short legs less long legs)."}
           </div>
 
           <div :if={not @entry.snapshot.position_open?} class="text-base-content/30 text-sm">

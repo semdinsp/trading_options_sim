@@ -211,7 +211,6 @@ defmodule TradingOptionsSim.SimActivator do
   @spec roll_expiring_contracts() :: [{String.t(), term()}]
   def roll_expiring_contracts do
     Sim.list_active_strategy_versions()
-    |> Enum.reject(&Combo.combo?(&1.option_leg_config))
     |> Enum.map(&{&1.id, roll_expiring(&1)})
     |> Enum.reject(fn {_id, outcome} -> outcome == :none end)
   end
@@ -255,6 +254,13 @@ defmodule TradingOptionsSim.SimActivator do
   `recentre_steps/0` grid steps or more from today's target is rolled
   too, onto a freshly resolved contract (see `flat_and_drifted?/2`).
 
+  A flat combo is re-resolved on every roll, as a fresh activation would
+  be, and moves when that gives another expiry (a `dte_target` config's
+  contract has aged past its target) or any leg `recentre_steps/0` grid
+  steps or more away (`Combo.moved?/4`). Until 2026-12-28 combos were
+  never rolled, so one waiting on its entry rule kept its activation-day
+  strikes and expiry for life.
+
   A monitor holding a position is never touched.
 
   `opts[:only]` limits the roll to those symbols (the after-open retry
@@ -267,6 +273,9 @@ defmodule TradingOptionsSim.SimActivator do
           | {:deactivated, non_neg_integer()}
   def roll_expiring(%StrategyVersion{} = version, opts \\ []) do
     only = Keyword.get(opts, :only)
+    combo? = Combo.combo?(version.option_leg_config)
+    # Injectable for tests, which have no hub to resolve against.
+    resolve_combo = Keyword.get(opts, :resolve_combo, &ContractSelector.resolve_combo/2)
 
     monitors =
       version.id
@@ -278,7 +287,8 @@ defmodule TradingOptionsSim.SimActivator do
     stale =
       Enum.filter(monitors, fn {_symbol, _pid, snap} ->
         flat_and_expiring?(snap) or flat_and_due?(snap, roll_at, version.option_leg_config) or
-          flat_and_drifted?(snap, version.option_leg_config)
+          flat_and_drifted?(snap, version.option_leg_config) or
+          (combo? and match?(%{position_open?: false}, snap))
       end)
       # Filter the stale set, not the monitors: the pinned-expiry branch
       # below compares the two to know every monitor is flat.
@@ -302,29 +312,13 @@ defmodule TradingOptionsSim.SimActivator do
         end
 
       true ->
-        outcomes = Enum.map(stale, &roll_monitor(version, &1))
+        outcomes = Enum.map(stale, &roll_monitor(version, &1, resolve_combo))
         rolled = for {:rolled, symbol} <- outcomes, do: symbol
         kept = for {:kept, symbol, reason} <- outcomes, do: {symbol, reason}
-        {:rolled, rolled, kept}
-    end
-  end
 
-  # Resolves the new contract BEFORE stopping the old monitor, so a
-  # lookup that fails leaves the symbol trading its old contract rather
-  # than with no monitor at all.
-  defp roll_monitor(version, {symbol, pid, snap}) do
-    member =
-      version.target_pool_id
-      |> Sim.get_target_pool!()
-      |> Map.fetch!(:target_pool_members)
-      |> Enum.find(&(&1.symbol == symbol))
-
-    if member do
-      roll_member(version, member, pid, snap)
-    else
-      # The symbol left the pool: stopping the monitor is the whole job.
-      stop_monitor(pid, Sim.list_open_sim_runs(version))
-      :dropped
+        if Enum.all?(outcomes, &(&1 == :unchanged)),
+          do: :none,
+          else: {:rolled, rolled, kept}
     end
   end
 
@@ -333,6 +327,85 @@ defmodule TradingOptionsSim.SimActivator do
   # contract", a config that can't resolve), and keeping a monitor on a
   # dying contract for it would only repeat the failed lookups every day.
   @transient_resolve_errors [:no_spot, :hub_unavailable, :hub_unreachable]
+
+  # Resolves the new contract BEFORE stopping the old monitor, so a
+  # lookup that fails leaves the symbol trading its old contract rather
+  # than with no monitor at all.
+  defp roll_monitor(version, {symbol, pid, snap}, resolve_combo) do
+    member =
+      version.target_pool_id
+      |> Sim.get_target_pool!()
+      |> Map.fetch!(:target_pool_members)
+      |> Enum.find(&(&1.symbol == symbol))
+
+    cond do
+      is_nil(member) ->
+        # The symbol left the pool: stopping the monitor is the whole job.
+        stop_monitor(pid, Sim.list_open_sim_runs(version))
+        :dropped
+
+      Combo.combo?(version.option_leg_config) ->
+        roll_combo_member(version, member, pid, snap, resolve_combo)
+
+      true ->
+        roll_member(version, member, pid, snap)
+    end
+  end
+
+  # As roll_member/4 for a combo's legs, except that every flat combo
+  # comes here, not only one that has to move: legs that needn't move are
+  # :unchanged, and a failed lookup stops the monitor only when its own
+  # contract is dying.
+  defp roll_combo_member(version, member, pid, snap, resolve_combo) do
+    case resolve_combo.(member.symbol, version.option_leg_config) do
+      {:ok, %{legs: legs}} ->
+        cond do
+          not Combo.moved?(member.symbol, snap.legs, legs, recentre_steps()) -> :unchanged
+          entered?(pid) -> keep_monitor(version, member.symbol, snap, :entered)
+          true -> replace_combo(version, member, pid, snap, legs)
+        end
+
+      {:error, reason} ->
+        if reason in @transient_resolve_errors or not flat_and_expiring?(snap) do
+          keep_monitor(version, member.symbol, snap, reason)
+        else
+          stop_monitor(pid, Sim.list_open_sim_runs(version))
+
+          Logger.warning(
+            "SimActivator: stopped combo #{version.id} #{member.symbol} on #{snap.expiry} " <>
+              "#{Combo.legs_label(snap.legs)} -- no new contracts (#{inspect(reason)})"
+          )
+
+          :dropped
+        end
+    end
+  end
+
+  defp replace_combo(version, member, pid, snap, legs) do
+    stop_monitor(pid, Sim.list_open_sim_runs(version))
+
+    case open_run_for_symbol(version, member.symbol) do
+      # It entered while being stopped, and the close didn't complete:
+      # resume that position on its own legs, as replace_monitor/5 does.
+      %SimRun{entry_at: %DateTime{}} ->
+        start_combo_member(version, member)
+        keep_monitor(version, member.symbol, snap, :stop_incomplete)
+
+      flat_run ->
+        with {:ok, run} <-
+               combo_run(version, member.symbol, Combo.primary_leg(legs), flat_run),
+             pid when is_pid(pid) <- start_combo_monitor(version, member, run, legs) do
+          Logger.info(
+            "SimActivator: rolled combo #{version.id} #{member.symbol} off #{snap.expiry} " <>
+              "#{Combo.legs_label(snap.legs)} onto #{run.expiry} #{Combo.legs_label(legs)}"
+          )
+
+          {:rolled, member.symbol}
+        else
+          _ -> :dropped
+        end
+    end
+  end
 
   defp roll_member(version, member, pid, snap) do
     case resolve_for_symbol(member.symbol, version.option_leg_config) do

@@ -1773,11 +1773,19 @@ defmodule TradingOptionsSim.ContractMonitor do
 
     case risk_exit(state, snapshot) do
       {nil, state} ->
-        if min_hold_elapsed?(state) and RuleEngine.evaluate(state.exit_rule, snapshot) and
-             session_open?(state) do
-          submit_exit(state, snapshot, "rule_exit")
-        else
-          state
+        cond do
+          not session_open?(state) ->
+            state
+
+          # The time stop, see TradingOptionsSim.HoldLimit.
+          TradingOptionsSim.HoldLimit.reached?(state, DateTime.utc_now()) ->
+            submit_exit(state, snapshot, "max_hold")
+
+          min_hold_elapsed?(state) and RuleEngine.evaluate(state.exit_rule, snapshot) ->
+            submit_exit(state, snapshot, "rule_exit")
+
+          true ->
+            state
         end
 
       # Same session gate as a rule exit: a real stop only executes in

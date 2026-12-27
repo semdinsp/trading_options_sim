@@ -782,6 +782,45 @@ defmodule TradingOptionsSim.ContractMonitorTest do
     end
   end
 
+  # The session count itself is covered in hold_limit_test.exs.
+  describe "max_hold_sessions" do
+    @hold_rules %{
+      "entry" => %{"signal" => "run_underlying_price", "op" => "gt", "value" => 100},
+      "exit" => %{"signal" => "run_underlying_price", "op" => "lt", "value" => 0}
+    }
+
+    defp backdate_two_weeks(pid) do
+      :sys.replace_state(pid, &%{&1 | entered_at: DateTime.add(DateTime.utc_now(), -14, :day)})
+    end
+
+    test "closes a position held for the limit, even inside min_hold_seconds" do
+      params = %{"max_hold_sessions" => 3, "min_hold_seconds" => 90 * 86_400}
+      {pid, run} = start_monitor(version_fixture(@hold_rules, params), contract_key("MAXH1"))
+
+      broadcast_underlying_price("MAXH1", 150.0)
+      sync(pid)
+      broadcast_underlying_price("MAXH1", 150.0)
+      sync(pid)
+      assert ContractMonitor.snapshot(pid).position_open?
+
+      backdate_two_weeks(pid)
+      broadcast_underlying_price("MAXH1", 150.0)
+      sync(pid)
+      assert Sim.get_sim_run!(run.id).exit_reason == "max_hold"
+    end
+
+    test "without it, a long hold stays open" do
+      {pid, _run} = start_monitor(version_fixture(@hold_rules), contract_key("MAXH2"))
+
+      broadcast_underlying_price("MAXH2", 150.0)
+      sync(pid)
+      backdate_two_weeks(pid)
+      broadcast_underlying_price("MAXH2", 150.0)
+      sync(pid)
+      assert ContractMonitor.snapshot(pid).position_open?
+    end
+  end
+
   describe "min_hold_seconds guard" do
     # Entry fires at underlying > 100, exit at > 140 -- so a single tick
     # at 150 satisfies BOTH, which is the near-mirror-image shape that

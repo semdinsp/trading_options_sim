@@ -1,8 +1,8 @@
 defmodule TradingOptionsSim.Combo do
   @moduledoc """
-  Multi-leg combos: credit verticals and iron condors. Pure functions
-  only (config validation, leg templates, net price, max loss); the hub
-  lookups that turn templates into listed contracts live in
+  Multi-leg combos: credit verticals, iron condors and long straddles.
+  Pure functions only (config validation, leg templates, net price, max
+  loss); the hub lookups that turn templates into listed contracts live in
   `TradingOptionsSim.ContractSelector.resolve_combo/3`.
 
   ## Config
@@ -19,6 +19,9 @@ defmodule TradingOptionsSim.Combo do
       spot - offset, a call short at spot + offset).
     * `"width"`: dollars from each short strike out to its long wing.
 
+  `"long_straddle"` buys the at-the-money put and call on one strike and
+  takes neither number: `%{"structure" => "long_straddle"}`.
+
   Strikes are rounded to the symbol's grid
   (`TradingCore.Options.ContractSelection.strike_increment/2`), and a
   wing is never closer than one grid step to its short strike.
@@ -26,22 +29,29 @@ defmodule TradingOptionsSim.Combo do
   ## Prices and risk
 
   A combo is one `SimRun`. Its `entry_price`/`exit_price` are the NET
-  price per share: sum over legs of (+price for a short leg, -price for
-  a long one) x ratio. For a credit structure that is the credit
-  received, positive, and the run's `direction` is `"short"`: P&L is
-  (entry net - exit net) x multiplier x quantity, the same formula a
-  single short option uses.
+  price per share, always positive: legs on the structure's own side
+  (`direction/1`) add their price x ratio and the others subtract it.
+
+    * A credit structure is `"short"`: the net is the credit received and
+      P&L is (entry net - exit net) x multiplier x quantity, the same
+      formula a single short option uses.
+    * A debit structure is `"long"`: the net is the debit paid and P&L is
+      (exit net - entry net) x multiplier x quantity, as for a single
+      long option.
 
   `risk_at_entry` is the structure's maximum loss
   (`max_loss_per_share/2` x multiplier x quantity), which for a
   defined-risk spread is also its Reg-T margin. That keeps R and capital
   on the same basis as a naked short
   (`Sim.compute_short_risk_at_entry/6`): net P&L per dollar of capital.
+  A long straddle's is the debit paid.
   """
 
   alias TradingCore.Options.ContractSelection
 
-  @structures ~w(put_credit_spread call_credit_spread iron_condor)
+  @credit_structures ~w(put_credit_spread call_credit_spread iron_condor)
+  @debit_structures ~w(long_straddle)
+  @structures @credit_structures ++ @debit_structures
 
   @type template :: %{
           leg_index: non_neg_integer(),
@@ -55,6 +65,11 @@ defmodule TradingOptionsSim.Combo do
   @spec structures() :: [String.t()]
   def structures, do: @structures
 
+  @doc "`\"long\"` for a structure bought for a debit, `\"short\"` for one sold for a credit."
+  @spec direction(String.t()) :: String.t()
+  def direction(structure) when structure in @debit_structures, do: "long"
+  def direction(_structure), do: "short"
+
   @doc "True when a version's `option_leg_config` describes a combo."
   @spec combo?(map() | nil) :: boolean()
   def combo?(%{"multi_leg" => %{} = multi_leg}) when map_size(multi_leg) > 0, do: true
@@ -62,16 +77,15 @@ defmodule TradingOptionsSim.Combo do
 
   @doc """
   Validation messages for a combo `option_leg_config` (empty when it is
-  valid). `direction` is the version's: every structure here is sold
-  for a credit, so it must be `"short"`.
+  valid). `direction` is the version's and must match the structure's
+  (`direction/1`).
   """
   @spec config_errors(map(), String.t() | nil) :: [String.t()]
   def config_errors(%{"multi_leg" => multi_leg} = config, direction) do
     structure_errors(multi_leg) ++
-      positive_number_errors(multi_leg, "short_offset") ++
-      positive_number_errors(multi_leg, "width") ++
+      size_errors(multi_leg) ++
       expiry_errors(config) ++
-      direction_errors(direction)
+      direction_errors(multi_leg["structure"], direction)
   end
 
   def config_errors(_config, _direction), do: []
@@ -83,6 +97,19 @@ defmodule TradingOptionsSim.Combo do
       "multi_leg.structure must be one of #{Enum.join(@structures, ", ")}, " <>
         "got #{inspect(Map.get(multi_leg, "structure"))}"
     ]
+
+  # A straddle has no offset or wing; one set here would be ignored, so
+  # say so rather than run something other than what was asked for.
+  defp size_errors(%{"structure" => s} = multi_leg) when s in @debit_structures do
+    for key <- ["short_offset", "width"],
+        Map.has_key?(multi_leg, key),
+        do: "multi_leg.#{key} does not apply to #{s}"
+  end
+
+  defp size_errors(multi_leg),
+    do:
+      positive_number_errors(multi_leg, "short_offset") ++
+        positive_number_errors(multi_leg, "width")
 
   defp positive_number_errors(multi_leg, key) do
     case Map.get(multi_leg, key) do
@@ -106,9 +133,17 @@ defmodule TradingOptionsSim.Combo do
     end
   end
 
-  defp direction_errors("short"), do: []
+  defp direction_errors("long_straddle", "long"), do: []
 
-  defp direction_errors(direction),
+  defp direction_errors(structure, direction) when structure in @debit_structures,
+    do: [
+      "#{structure} is bought for a debit, so direction must be \"long\", " <>
+        "got #{inspect(direction)}"
+    ]
+
+  defp direction_errors(_structure, "short"), do: []
+
+  defp direction_errors(_structure, direction),
     do: [
       "a multi_leg credit structure is sold for a credit, so direction must be \"short\", " <>
         "got #{inspect(direction)}"
@@ -120,6 +155,15 @@ defmodule TradingOptionsSim.Combo do
   their `leg_index`.
   """
   @spec templates(String.t(), map(), number()) :: [template()]
+  def templates(symbol, %{"structure" => "long_straddle"}, spot) do
+    strike = round_to_grid(spot, ContractSelection.strike_increment(symbol, spot))
+
+    [
+      Map.put(leg("P", "long", strike), :leg_index, 0),
+      Map.put(leg("C", "long", strike), :leg_index, 1)
+    ]
+  end
+
   def templates(symbol, %{"structure" => structure} = multi_leg, spot) do
     increment = ContractSelection.strike_increment(symbol, spot)
     offset = multi_leg["short_offset"]
@@ -155,27 +199,25 @@ defmodule TradingOptionsSim.Combo do
   defp round_to_grid(value, increment), do: Float.round(value / increment) * increment
 
   @doc """
-  The combo's net price per share from each leg's price: + for a short
-  leg (premium received), - for a long one (premium paid), times its
-  ratio. Positive means a net credit.
+  The combo's net price per share from each leg's price: + for a leg on
+  the `direction` side, - for one on the other, times its ratio. So a
+  `"short"` combo's is its net credit and a `"long"` one's its net debit.
   """
-  @spec net_price([%{side: String.t(), ratio: pos_integer()}], [Decimal.t()]) :: Decimal.t()
-  def net_price(legs, prices) do
+  @spec net_price([%{side: String.t(), ratio: pos_integer()}], [Decimal.t()], String.t()) ::
+          Decimal.t()
+  def net_price(legs, prices, direction \\ "short") do
     legs
     |> Enum.zip(prices)
     |> Enum.reduce(Decimal.new(0), fn {leg, price}, acc ->
       signed = Decimal.mult(price, leg.ratio)
 
-      case leg.side do
-        "short" -> Decimal.add(acc, signed)
-        "long" -> Decimal.sub(acc, signed)
-      end
+      if leg.side == direction, do: Decimal.add(acc, signed), else: Decimal.sub(acc, signed)
     end)
   end
 
   @doc """
   The most the combo can lose per share at expiry, given the net
-  `credit` received at entry: the minimum of credit + expiry payoff over
+  `credit` received at entry (negative for a debit paid): the minimum of credit + expiry payoff over
   every underlying price, sign-flipped. The payoff is piecewise linear
   with kinks only at strikes, so evaluating at 0, each strike and beyond
   the highest strike finds the minimum exactly.
@@ -236,11 +278,31 @@ defmodule TradingOptionsSim.Combo do
   defp to_decimal(n) when is_integer(n), do: Decimal.new(n)
 
   @doc """
-  The primary short leg, whose strike/right a combo `SimRun` stores in
-  its own (NOT NULL) strike/right columns: the first short leg.
+  The primary leg, whose strike/right a combo `SimRun` stores in its own
+  (NOT NULL) strike/right columns: the first short leg, or the first leg
+  when none is short (a long straddle's put).
   """
   @spec primary_leg([map()]) :: map()
-  def primary_leg(legs), do: Enum.find(legs, &(&1.side == "short"))
+  def primary_leg(legs), do: Enum.find(legs, hd(legs), &(&1.side == "short"))
+
+  @doc """
+  Whether freshly resolved `target` legs are a different contract set
+  from the `current` ones a flat monitor holds: another expiry, or any
+  strike at least `steps` grid steps away.
+  """
+  @spec moved?(String.t(), [map()], [map()], number()) :: boolean()
+  def moved?(symbol, current, target, steps) do
+    by_index = Map.new(current, &{&1.leg_index, &1})
+
+    Enum.any?(target, fn leg ->
+      old = Map.fetch!(by_index, leg.leg_index)
+      new_strike = leg.strike |> to_decimal() |> Decimal.to_float()
+      old_strike = old.strike |> to_decimal() |> Decimal.to_float()
+      increment = ContractSelection.strike_increment(symbol, new_strike)
+
+      old.expiry != leg.expiry or abs(new_strike - old_strike) >= steps * increment
+    end)
+  end
 
   @doc """
   A compact, display-only description of a combo's legs in leg order:
