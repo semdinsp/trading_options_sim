@@ -53,7 +53,7 @@ stops matching the app, fix the file in the same PR.
 | Time | What runs | Notes |
 |---|---|---|
 | 07:00 | `QuarantineEligibilityWorker` (Oban cron) | Counts yesterday's quarantine days, auto-promotes discovery → quarantine, auto-retires failing quarantine versions. |
-| 13:00 (weekdays) | `ContractRollWorker` (Oban cron) | Moves flat monitors whose contract is inside its expiry window (DTE ≤ 1), or whose `atm_offset` strike has drifted 2+ strike-grid steps from today's target (since 2026-11-23, to share IBKR lines), onto a fresh contract; deactivates a version whose pinned `fixed_expiry` is spent. It looks the new contract up first: if the lookup fails for a reason that may clear (no pre-market spot, hub unavailable), the monitor stays on its old contract ("kept"). |
+| 13:00 (weekdays) | `ContractRollWorker` (Oban cron) | Moves flat monitors whose contract is inside its expiry window (DTE ≤ 1), or whose `atm_offset` strike has drifted 2+ strike-grid steps from today's target (since 2026-11-23, to share IBKR lines), onto a fresh contract, and flat combos whose expiry or strikes have moved; deactivates a version whose pinned `fixed_expiry` is spent. It looks the new contract up first: if the lookup fails for a reason that may clear (no pre-market spot, hub unavailable), the monitor stays on its old contract ("kept"). |
 | 14:45 (weekdays, only if 13:00 kept monitors) | `ContractRollWorker` retry (one-shot Oban job, args `retry`) | Retries just the kept symbols after the open. Anything still kept waits for the next morning's roll. |
 | 13:30 | US options market opens (EDT; 14:30 during EST) | |
 | ~19:49 | `EodCloser` flattens open positions | 11 min before each exchange's close. Versions with `overnight_hold: true` are exempt. |
@@ -277,7 +277,7 @@ arithmetic. The fields to rank on:
 | `lcb95` | Lower 95% bound of expectancy in R. The main ranking key: positive means the edge probably survives the sample size. |
 | `scored_expectancy_r`, `final_score` | Mean R per trade, and R per capital-hour (scaled by 10^6). Use them to break ties, not to rank on alone. |
 | `cost_margin` | Expectancy minus round-trip commission. Below 0 means the edge doesn't cover costs. |
-| `exit_reason_histogram` | Gate `X` fails when forced exits (`eod_flatten`, `expiry`, `stop_loss`, `take_profit`) are 70% or more of real exits: the "edge" may just be the stop or the flatten. Mostly `rule_exit` is healthy and passes. |
+| `exit_reason_histogram` | Gate `X` fails when forced exits (`eod_flatten`, `expiry`, `stop_loss`, `take_profit`, `max_hold`) are 70% or more of real exits: the "edge" may just be the stop or the flatten. Mostly `rule_exit` is healthy and passes. |
 
 R's denominator depends on direction (the row's `r_denominator`): a long
 uses the premium paid, a short its Reg-T naked margin (since 2026-10-19,
@@ -286,18 +286,30 @@ per trade than long R, but both mean net P&L per dollar of capital. The
 85 short runs entered before then were backfilled to the margin basis on
 2026-10-17 (old value kept in `context["risk_at_entry_premium_basis"]`).
 
-**Multi-leg combos** (credit verticals and iron condors, since
-2026-10-18) are a third basis: `r_denominator` `"max_loss"`. The
+**Multi-leg combos** (credit verticals and iron condors since
+2026-10-18, long straddles since 2026-12-28) are a third basis: `r_denominator` `"max_loss"`. The
 version's `option_leg_config["multi_leg"]` names the `structure`
-(`put_credit_spread`, `call_credit_spread`, `iron_condor`); a
+(`put_credit_spread`, `call_credit_spread`, `iron_condor`,
+`long_straddle`); a
 `ComboMonitor` trades all its legs together. A combo run's
 `entry_price`/`exit_price` are the **net credit** per share, its
 `risk_at_entry` is the structure's max loss (width − credit) × 100 × qty,
 and its legs are in `sim_run_legs` (one fill per leg, with `leg_index`).
-The run's own `strike`/`right` are only the primary short leg, so read
+The run's own `strike`/`right` are only the primary leg, so read
 the legs before describing the position. Combos never promote to
 trading_live (`PromotionExport` refuses them). Compare a combo against
 the naked short on the same pool, not against the long control.
+
+A `long_straddle` buys the at-the-money put and call and is the one
+combo with `direction: "long"`: its `entry_price`/`exit_price` are the
+**net debit** and its max loss is that debit. Flat combos are re-resolved
+by the morning contract roll, so their strikes and expiry follow the leg
+config until they enter.
+
+**Time stop:** `params["max_hold_sessions"]` (single-leg and combo)
+closes a position after that many US sessions, exit reason `max_hold`
+(`TradingOptionsSim.HoldLimit`). It needs `overnight_hold: true` to ever
+fire, and `PromotionExport` refuses versions that set it.
 
 **Rank by session, before and after costs** (since 2026-10-22, from
 trading_live's review). `lcb95` above is per *trade*, and same-day
@@ -483,7 +495,7 @@ that call easy: a short, current, evidenced list.
 3. **Exits:** gate `X` passes.
 4. **Exportable:** `TradingOptionsSim.Sim.PromotionExport.build(id)`
    returns `{:ok, _}`. It refuses versions with no `risk_controls`,
-   `atr` stops and combos. A refused version with an edge needs a
+   `atr` stops, `max_hold_sessions` and combos. A refused version with an edge needs a
    promotable fork (M6, source 1), not an exception.
 5. **Not a duplicate:** not a sibling of a `test_portfolio` or
    live-linked version that takes the same trades (the XLE VWAP Trend
@@ -582,7 +594,7 @@ parent = Sim.get_strategy_version!(parent_id)
   parent_version_id: parent.id,
   generation: (parent.generation || 1) + 1,
   rules: new_rules,
-  params: new_params,            # min_hold_seconds, risk_controls, exit_strategy
+  params: new_params,            # min_hold_seconds, max_hold_sessions, risk_controls, exit_strategy
   option_leg_config: leg_config, # right, expiry_selection, dte_target, strike_selection, strike_offset
   position_sizing: parent.position_sizing,
   direction: parent.direction,
@@ -611,7 +623,8 @@ TradingOptionsSim.SimActivator.activate(v)  # expect {:ok, [pids], []}
   including `multi_leg`; to change the structure, offset or width, use
   the script with a new `option_leg_config["multi_leg"]`
   (`structure`, `short_offset`, `width`; an iron condor uses the same
-  offset and width on both sides). `direction` must be `"short"`.
+  offset and width on both sides). `direction` must be `"short"`, except
+  `long_straddle`, which takes no offset or width and must be `"long"`.
 - The MCP `create_strategy_version` tool **drops `params`**, so it can't
   set holds, stops or exits. Don't use it for forks.
 - Make the script idempotent: skip a name that already exists. Dry-run
@@ -666,7 +679,7 @@ the stop (and from the take-profit) back to the fill, logging "too close to the 
 (or "take-profit") once per blocked spell and then at most every 10
 minutes per contract, and retries on every tick. Before that, XLV and
 XLU defensive calls entered and stopped out within a second, 45 times in
-one day. Combos get the same guard on their net credit against the net
+one day. Combos get the same guard on their net credit or debit against the net
 leg price their stops are checked on. A version that logs this often needs a wider stop, a
 tighter-book contract or a different pool.
 

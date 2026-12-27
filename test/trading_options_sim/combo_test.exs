@@ -2,7 +2,7 @@ defmodule TradingOptionsSim.ComboTest do
   use TradingOptionsSim.DataCase, async: true
 
   alias TradingOptionsSim.{Combo, ContractSelector, Sim}
-  alias TradingOptionsSim.Sim.{SimRun, SimRunLeg}
+  alias TradingOptionsSim.Sim.{SimRun, SimRunLeg, StrategyVersion}
 
   defp d(s), do: Decimal.new(s)
 
@@ -104,6 +104,101 @@ defmodule TradingOptionsSim.ComboTest do
     test "a leg set with unbounded upside loss is refused" do
       assert {:error, :undefined_risk} =
                Combo.max_loss_per_share([leg("C", "short", "780")], d("2.00"))
+    end
+  end
+
+  describe "long_straddle" do
+    @straddle %{"structure" => "long_straddle"}
+
+    test "is a long put and a long call on the strike nearest spot" do
+      assert [
+               %{leg_index: 0, right: "P", side: "long", strike: 740.0},
+               %{leg_index: 1, right: "C", side: "long", strike: 740.0}
+             ] = Combo.templates("SPY", @straddle, 739.35)
+    end
+
+    test "its net price is the debit, and the debit is its max loss" do
+      legs = Combo.templates("SPY", @straddle, 740.0)
+      debit = Combo.net_price(legs, [Decimal.new("9.50"), Decimal.new("10.50")], "long")
+
+      assert Decimal.equal?(debit, 20)
+      assert {:ok, risk} = Combo.risk_at_entry(legs, Decimal.negate(debit), 100, 1)
+      assert Decimal.equal?(risk, 2000)
+    end
+
+    test "must be long, and takes no offset or width" do
+      config = %{
+        "expiry_selection" => "dte_target",
+        "dte_target" => 90,
+        "multi_leg" => @straddle
+      }
+
+      assert Combo.config_errors(config, "long") == []
+      assert [error] = Combo.config_errors(config, "short")
+      assert error =~ "bought for a debit"
+
+      sized = put_in(config, ["multi_leg", "width"], 5)
+      assert [error] = Combo.config_errors(sized, "long")
+      assert error =~ "does not apply"
+    end
+  end
+
+  describe "stops that don't work on combos" do
+    defp combo_changeset(structure, direction, risk_controls) do
+      multi_leg =
+        if structure == "long_straddle",
+          do: %{"structure" => structure},
+          else: %{"structure" => structure, "short_offset" => 5, "width" => 5}
+
+      StrategyVersion.changeset(%StrategyVersion{}, %{
+        version: 1,
+        direction: direction,
+        position_sizing: %{"method" => "fixed_qty", "qty" => 1},
+        params: %{"risk_controls" => risk_controls},
+        option_leg_config: %{
+          "expiry_selection" => "dte_target",
+          "dte_target" => 90,
+          "multi_leg" => multi_leg
+        }
+      })
+    end
+
+    test "underlying_atr is refused on any combo, atr on a straddle" do
+      for {structure, direction, method} <- [
+            {"iron_condor", "short", "underlying_atr"},
+            {"long_straddle", "long", "underlying_atr"},
+            {"long_straddle", "long", "atr"}
+          ] do
+        errors = combo_changeset(structure, direction, %{"method" => method}).errors
+
+        assert Enum.any?(errors, fn {k, {msg, _}} -> k == :params and msg =~ "doesn't work on" end)
+      end
+
+      percent = %{
+        "method" => "percent_of_entry",
+        "stop_loss_percent" => 30,
+        "take_profit_percent" => 30
+      }
+
+      refute Keyword.has_key?(combo_changeset("long_straddle", "long", percent).errors, :params)
+    end
+  end
+
+  describe "moved?/4" do
+    # SPY's grid is $5, so two steps is $10.
+    defp condor(strikes, expiry \\ "20270219") do
+      for {strike, i} <- Enum.with_index(strikes),
+          do: %{leg_index: i, strike: Decimal.new(strike), expiry: expiry}
+    end
+
+    test "only when the expiry or some strike has moved far enough" do
+      current = condor([735, 715, 745, 765])
+
+      refute Combo.moved?("SPY", current, condor([735, 715, 745, 765]), 2)
+      refute Combo.moved?("SPY", current, condor([740, 720, 750, 770]), 2)
+      assert Combo.moved?("SPY", current, condor([745, 725, 755, 775]), 2)
+      assert Combo.moved?("SPY", current, condor([735, 715, 745, 755]), 2)
+      assert Combo.moved?("SPY", current, condor([735, 715, 745, 765], "20270319"), 2)
     end
   end
 

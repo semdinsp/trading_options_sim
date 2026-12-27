@@ -29,7 +29,8 @@ defmodule TradingOptionsSim.StopLadder do
   Every rung exists twice, `with_tp: true` (the version's own
   take-profit level from entry) and `with_tp: false` (none), so stop and
   target effects can be separated. Every rung keeps the version's rule
-  exit (after `min_hold_seconds`) and the end-of-session flatten.
+  exit (after `min_hold_seconds`), its time stop (`max_hold_sessions`, see
+  `HoldLimit`) and the end-of-session flatten.
 
   ## Prices
 
@@ -67,7 +68,8 @@ defmodule TradingOptionsSim.StopLadder do
   `:strategy_version_id`, `:direction`, `:right`, `:entry_at`,
   `:entry_price`, `:risk_at_entry`, `:multiplier`, `:quantity`,
   `:entry_commission`, `:take_profit_price` (nil = the version has no
-  target), `:underlying_at_entry`, `:atr20m`, `:min_hold_seconds`.
+  target), `:underlying_at_entry`, `:atr20m`, `:min_hold_seconds`,
+  `:max_hold_sessions` (nil = no time stop).
   """
   def new(attrs) do
     rungs =
@@ -94,6 +96,7 @@ defmodule TradingOptionsSim.StopLadder do
       underlying_at_entry: attrs[:underlying_at_entry],
       atr20m: attrs[:atr20m],
       min_hold_seconds: attrs[:min_hold_seconds] || 0,
+      max_hold_sessions: attrs[:max_hold_sessions],
       next_time_mark: DateTime.add(attrs.entry_at, @time_rung_minutes * 60, :second),
       rungs:
         Enum.map(rungs, fn {kind, value, with_tp} ->
@@ -123,12 +126,13 @@ defmodule TradingOptionsSim.StopLadder do
     else
       time_mark? = DateTime.compare(now, ladder.next_time_mark) != :lt
       rule? = tick[:rule_exit?] == true and min_hold_elapsed?(ladder, now)
+      held? = max_hold_reached?(ladder, now)
 
       {open, closed} =
         Enum.reduce(ladder.rungs, {[], []}, fn rung, {open, closed} ->
           rung = track(rung, mid, ladder.direction)
 
-          case exit_reason(ladder, rung, tick, mid, time_mark?, rule?) do
+          case exit_reason(ladder, rung, tick, mid, time_mark?, held?, rule?) do
             nil -> {[rung | open], closed}
             reason -> {open, [close_row(ladder, rung, reason, tick, now) | closed]}
           end
@@ -161,10 +165,11 @@ defmodule TradingOptionsSim.StopLadder do
 
   # -- rung logic --------------------------------------------------------
 
-  defp exit_reason(ladder, rung, tick, mid, time_mark?, rule?) do
+  defp exit_reason(ladder, rung, tick, mid, time_mark?, held?, rule?) do
     cond do
       stop_hit?(ladder, rung, tick, mid, time_mark?) -> "stop"
       rung.with_tp and tp_hit?(ladder, tick) -> "tp"
+      held? -> "max_hold"
       rule? -> "rule"
       true -> nil
     end
@@ -222,6 +227,14 @@ defmodule TradingOptionsSim.StopLadder do
 
   defp min_hold_elapsed?(ladder, now),
     do: DateTime.diff(now, ladder.entry_at, :second) >= ladder.min_hold_seconds
+
+  # Map.get: a ladder opened before a code reload lacks the key.
+  defp max_hold_reached?(ladder, now) do
+    case Map.get(ladder, :max_hold_sessions) do
+      nil -> false
+      max -> TradingOptionsSim.HoldLimit.sessions_held(ladder.entry_at, now) >= max
+    end
+  end
 
   # The next 15-minute mark strictly after now.
   defp advance_time_mark(ladder, now) do

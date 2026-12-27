@@ -376,6 +376,8 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
       after a losing exit (net P&L below 0); a winning exit keeps the
       plain cooldown. Single-leg versions only: `ComboMonitor` ignores it.
       See `ContractMonitor.cooled_down?/2`.
+    * `"max_hold_sessions"`: a positive integer, the time stop. See
+      `TradingOptionsSim.HoldLimit`.
     * `"stop_trigger"`: `"current"` (the default) or `"mid_confirmed"`:
       the stop is judged on the quote mid, deferred while the spread is
       over 15% of the mid, and fires on a second breaching tick at least
@@ -405,6 +407,7 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
         Map.get(params, "reentry_cooldown_seconds", :absent)
       ) ++
       seconds_errors("stop_arm_seconds", Map.get(params, "stop_arm_seconds", :absent)) ++
+      max_hold_errors(Map.get(params, "max_hold_sessions")) ++
       loss_cooldown_errors(Map.get(params, "reentry_cooldown_after_loss_seconds", :absent)) ++
       stop_trigger_errors(Map.get(params, "stop_trigger", :absent)) ++
       gain_lock_errors(Map.get(params, "gain_lock", :absent), Map.get(params, "risk_controls"))
@@ -415,6 +418,11 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
   defp seconds_errors(_key, :absent), do: []
   defp seconds_errors(_key, secs) when is_integer(secs) and secs >= 0, do: []
   defp seconds_errors(key, _), do: ["#{key} must be a non-negative integer"]
+
+  # TradingOptionsSim.HoldLimit; nil is unlimited, as in trading_pairs.
+  defp max_hold_errors(nil), do: []
+  defp max_hold_errors(n) when is_integer(n) and n > 0, do: []
+  defp max_hold_errors(_), do: ["max_hold_sessions must be a positive integer"]
 
   defp stop_trigger_errors(:absent), do: []
   defp stop_trigger_errors(trigger) when trigger in ["current", "mid_confirmed"], do: []
@@ -609,7 +617,7 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
   end
 
   # A multi_leg combo (TradingOptionsSim.Combo) has its own config
-  # shape, and every supported structure is sold for a credit.
+  # shape, and its structure fixes the direction.
   defp validate_combo(changeset, config) do
     if TradingOptionsSim.Combo.combo?(config) or Map.has_key?(config, "multi_leg") do
       config
@@ -621,8 +629,33 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
           else: errors
       end)
       |> Enum.reduce(changeset, &add_error(&2, :option_leg_config, &1))
+      |> validate_combo_stop(config)
     else
       changeset
+    end
+  end
+
+  # ComboMonitor checks stops on the combo's net price only, so an
+  # underlying stop would never fire. "atr" carries the underlying's ATR
+  # into premium by delta, and an at-the-money straddle's net delta is
+  # about zero, which would put the stop on top of the entry.
+  defp validate_combo_stop(changeset, config) do
+    method = get_in(get_field(changeset, :params) || %{}, ["risk_controls", "method"])
+    structure = get_in(config, ["multi_leg", "structure"])
+
+    cond do
+      method == "underlying_atr" ->
+        add_error(changeset, :params, "risk_controls \"underlying_atr\" doesn't work on combos")
+
+      method == "atr" and structure == "long_straddle" ->
+        add_error(
+          changeset,
+          :params,
+          "risk_controls \"atr\" doesn't work on a long_straddle (its net delta is near zero)"
+        )
+
+      true ->
+        changeset
     end
   end
 

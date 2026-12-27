@@ -489,7 +489,7 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
 
     # Quotes are per share; a contract is `multiplier` shares. For a long
     # this premium is paid in full up front -- the capital at risk. A
-    # short (or a combo, whose entry is the net credit) receives it, and
+    # short (or a combo sold for a net credit) receives it, and
     # its capital is the margin or max loss recorded as risk_at_entry.
     cost_to_buy = if is_number(entry), do: entry * multiplier * qty
     legs = combo_legs(snapshot)
@@ -1343,7 +1343,9 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
             :if={@entry.snapshot.position_open? && @entry.position.structure}
             class="font-data text-[11px] text-base-content/40 mb-1"
           >
-            Prices below are the combo's NET credit per share (short legs less long legs).
+            {if Combo.direction(@entry.position.structure) == "long",
+              do: "Prices below are the combo's NET debit per share (all legs together).",
+              else: "Prices below are the combo's NET credit per share (short legs less long legs)."}
           </div>
 
           <div :if={not @entry.snapshot.position_open?} class="text-base-content/30 text-sm">

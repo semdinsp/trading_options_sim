@@ -178,7 +178,7 @@ defmodule TradingOptionsSimWeb.RunsLive do
   defp format_price(%Decimal{} = price), do: "$#{Decimal.round(price, 2)}"
 
   # A combo run shows every leg ("-145P +140P put credit spread"); its
-  # strike/right columns hold only the primary short leg.
+  # strike/right columns hold only the primary leg.
   defp contract_label(%{structure: structure, legs: [_ | _] = legs} = run)
        when is_binary(structure) do
     "#{run.symbol} #{format_expiry(run.expiry)} #{TradingOptionsSim.Combo.legs_label(legs)} " <>

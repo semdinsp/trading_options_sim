@@ -1,30 +1,37 @@
 defmodule TradingOptionsSim.ComboMonitor do
   @moduledoc """
   One GenServer per `{strategy_version_id, underlying}` for a multi-leg
-  combo version (a credit vertical or an iron condor, see
-  `TradingOptionsSim.Combo`): prices every leg on each underlying tick,
+  combo version (a credit vertical, an iron condor or a long straddle,
+  see `TradingOptionsSim.Combo`): prices every leg on each underlying tick,
   evaluates the version's rules ONCE against the combo as a whole, and
   enters or exits every leg together.
 
   ## The combo as one instrument
 
   The rule snapshot describes the combo, not a leg. `run_current_price`
-  is its NET price per share (+ short legs, - long legs: the credit, for
-  a credit structure), and `run_delta`/`run_gamma`/`run_theta`/`run_vega`
+  is its NET price per share (legs on the combo's own side add, the
+  others subtract: the credit for a credit structure, the debit for a
+  long straddle), and `run_delta`/`run_gamma`/`run_theta`/`run_vega`
   are the same signed sums of the legs' greeks. `run_bid`/`run_ask` are
   the net prices the combo could be sold/bought at when every leg has a
-  real two-sided quote (sell = short bids - long asks, buy = short asks -
-  long bids), and absent otherwise. Underlying, regime, Polygon and
+  real two-sided quote (for a credit structure, sell = short bids - long
+  asks and buy = short asks - long bids), and absent otherwise. Underlying, regime, Polygon and
   `trading_signal` keys are exactly what `ContractMonitor` supplies, so
   any rule a single-leg version can use works here.
 
-  The version's `direction` is `"short"` (enforced by
-  `StrategyVersion`): selling the combo collects the credit, buying it
+  `direction` follows from the structure (`Combo.direction/1`, enforced
+  on the version by `StrategyVersion`). For a credit structure it is
+  `"short"`: selling the combo collects the credit, buying it
   back pays the exit net, and P&L = (entry net - exit net) x multiplier
   x quantity, the single-short formula. `params["risk_controls"]` levels
   are set on the net credit with that same short direction (a 200% stop
   fires when buying the combo back would cost 3x the credit, a 50%
-  target when it costs half). `params["exit_strategy"]` (ratchet /
+  target when it costs half). A long straddle is `"long"`: P&L = (exit net
+  - entry net) x multiplier x quantity, with levels on the debit as for a
+  single long option.
+
+  `params["max_hold_sessions"]` closes the combo after that many sessions
+  (`TradingOptionsSim.HoldLimit`). `params["exit_strategy"]` (ratchet /
   trailing) is not applied to combos.
 
   `risk_at_entry` is the structure's maximum loss
@@ -40,7 +47,7 @@ defmodule TradingOptionsSim.ComboMonitor do
   half-exited. One `SimFill` per leg (tagged `leg_index`) and the leg
   rows are written in one transaction
   (`Sim.record_combo_entry_fills/4`, `Sim.record_combo_exit_fills/4`).
-  An entry whose net is not a positive credit is refused, since it can
+  An entry whose net is not positive is refused, since it can
   only mean the legs were mispriced.
 
   ## Shared with ContractMonitor
@@ -50,7 +57,7 @@ defmodule TradingOptionsSim.ComboMonitor do
   `{:update_sim_run_id, id}` and `{:force_close_eod, reason}` with the
   same shapes. So `EodCloser`, `SimActivator.deactivate/1` and the
   version page treat it like any monitor, and the snapshot's
-  `strike`/`right` are the primary short leg, matching the run's own
+  `strike`/`right` are the primary leg, matching the run's own
   columns. Hours, entry delay, confirmation, cooldown, min hold, the
   expiry window and the IBKR staleness gate all use `ContractMonitor`'s
   own functions. With `:ibkr_live` pricing, a stale or missing tick on
@@ -61,7 +68,7 @@ defmodule TradingOptionsSim.ComboMonitor do
   require Logger
 
   alias TradingCore.RuleEngine
-  alias TradingOptionsSim.{Combo, ContractMonitor, Sim}
+  alias TradingOptionsSim.{Combo, ContractMonitor, HoldLimit, Sim}
   alias TradingOptionsSim.Pricing.{BlackScholes, IBKRLive}
 
   @default_implied_volatility 0.30
@@ -193,7 +200,7 @@ defmodule TradingOptionsSim.ComboMonitor do
       structure: Keyword.fetch!(opts, :structure),
       legs: legs,
       multiplier: Keyword.get(opts, :multiplier, 100),
-      direction: "short",
+      direction: opts |> Keyword.fetch!(:structure) |> Combo.direction(),
       quantity: Keyword.get(opts, :quantity, 1),
       implied_volatility: Keyword.get(opts, :implied_volatility, @default_implied_volatility),
       risk_free_rate: Keyword.get(opts, :risk_free_rate, @default_risk_free_rate),
@@ -544,14 +551,14 @@ defmodule TradingOptionsSim.ComboMonitor do
 
   # The rule snapshot for the combo as one instrument; see the moduledoc.
   defp combo_snapshot(state, leg_prices, spot) do
-    net = fn key -> signed_sum(state.legs, leg_prices, key) end
+    net = fn key -> signed_sum(state, leg_prices, key) end
     net_price = net.(:price)
     underlying = leg_prices |> hd() |> Map.get(:underlying, spot)
 
     primary_iv =
       state.legs
       |> Enum.zip(leg_prices)
-      |> Enum.find_value(fn {l, p} -> l.side == "short" && p.iv end)
+      |> Enum.find_value(fn {l, p} -> l.side == state.direction && p.iv end)
 
     ContractMonitor.signal_values(state)
     |> Map.merge(%{
@@ -563,7 +570,7 @@ defmodule TradingOptionsSim.ComboMonitor do
       "run_vega" => net.(:vega),
       "run_implied_vol" => primary_iv
     })
-    |> Map.merge(net_quote(state.legs, leg_prices))
+    |> Map.merge(net_quote(state, leg_prices))
     |> then(fn snap ->
       if is_number(net_price) and net_price > 0 do
         Map.merge(
@@ -585,38 +592,39 @@ defmodule TradingOptionsSim.ComboMonitor do
     |> Map.new()
   end
 
-  # + for a short leg, - for a long one, times its ratio; nil when any
-  # leg lacks the value, so a rule on it fails closed.
-  defp signed_sum(legs, leg_prices, key) do
-    legs
+  # + for a leg on the combo's own side, - for one on the other, times
+  # its ratio; nil when any leg lacks the value, so a rule on it fails
+  # closed.
+  defp signed_sum(state, leg_prices, key) do
+    state.legs
     |> Enum.zip(leg_prices)
     |> Enum.reduce_while(0.0, fn {leg, p}, acc ->
       case Map.get(p, key) do
-        v when is_number(v) -> {:cont, acc + sign(leg) * v * leg.ratio}
+        v when is_number(v) -> {:cont, acc + sign(leg, state) * v * leg.ratio}
         _ -> {:halt, nil}
       end
     end)
   end
 
-  defp sign(%{side: "short"}), do: 1
-  defp sign(%{side: "long"}), do: -1
+  defp sign(%{side: side}, %{direction: side}), do: 1
+  defp sign(_leg, _state), do: -1
 
-  # Net bid = what selling the combo would collect (short legs at their
-  # bids, long legs at their asks); net ask = what buying it back would
-  # cost. Only when every leg has a real quote and the net market is a
-  # proper credit.
-  defp net_quote(legs, leg_prices) do
-    pairs = Enum.zip(legs, leg_prices)
+  # Net bid = what selling the combo would collect (legs on its own side
+  # at their bids, the others at their asks); net ask = what buying it
+  # would cost. Only when every leg has a real quote and the net market
+  # is positive.
+  defp net_quote(%{direction: direction} = state, leg_prices) do
+    pairs = Enum.zip(state.legs, leg_prices)
 
     if Enum.all?(pairs, fn {_l, p} -> is_number(p.bid) and is_number(p.ask) end) do
       bid =
         Enum.reduce(pairs, 0.0, fn {l, p}, acc ->
-          acc + sign(l) * l.ratio * if(l.side == "short", do: p.bid, else: p.ask)
+          acc + sign(l, state) * l.ratio * if(l.side == direction, do: p.bid, else: p.ask)
         end)
 
       ask =
         Enum.reduce(pairs, 0.0, fn {l, p}, acc ->
-          acc + sign(l) * l.ratio * if(l.side == "short", do: p.ask, else: p.bid)
+          acc + sign(l, state) * l.ratio * if(l.side == direction, do: p.ask, else: p.bid)
         end)
 
       if bid > 0 and ask > bid, do: %{"run_bid" => bid, "run_ask" => ask}, else: %{}
@@ -656,12 +664,19 @@ defmodule TradingOptionsSim.ComboMonitor do
   defp maybe_transition(%{position_open?: true} = state, snapshot) do
     case risk_exit(state, snapshot) do
       nil ->
-        if ContractMonitor.min_hold_elapsed?(state) and
-             RuleEngine.evaluate(state.exit_rule, snapshot) and
-             ContractMonitor.session_open?(state) do
-          submit(state, snapshot, state.last_leg_prices, :exit, "rule_exit")
-        else
-          state
+        cond do
+          not ContractMonitor.session_open?(state) ->
+            state
+
+          HoldLimit.reached?(state, DateTime.utc_now()) ->
+            submit(state, snapshot, state.last_leg_prices, :exit, "max_hold")
+
+          ContractMonitor.min_hold_elapsed?(state) and
+              RuleEngine.evaluate(state.exit_rule, snapshot) ->
+            submit(state, snapshot, state.last_leg_prices, :exit, "rule_exit")
+
+          true ->
+            state
         end
 
       reason ->
@@ -688,7 +703,7 @@ defmodule TradingOptionsSim.ComboMonitor do
     end
   end
 
-  # Stops and targets on the combo's net price, short direction.
+  # Stops and targets on the combo's net price, in its own direction.
   defp risk_exit(%{stop_loss_price: nil, take_profit_price: nil}, _snapshot), do: nil
 
   defp risk_exit(state, snapshot) do
@@ -698,10 +713,14 @@ defmodule TradingOptionsSim.ComboMonitor do
 
       price ->
         cond do
-          TradingCore.RiskControls.hit_stop_loss?(state.stop_loss_price, price, "short") ->
+          TradingCore.RiskControls.hit_stop_loss?(state.stop_loss_price, price, state.direction) ->
             "stop_loss"
 
-          TradingCore.RiskControls.hit_take_profit?(state.take_profit_price, price, "short") ->
+          TradingCore.RiskControls.hit_take_profit?(
+            state.take_profit_price,
+            price,
+            state.direction
+          ) ->
             "take_profit"
 
           true ->
@@ -735,7 +754,7 @@ defmodule TradingOptionsSim.ComboMonitor do
       end)
 
     snapshot = %{
-      "run_current_price" => signed_sum(state.legs, leg_prices, :price),
+      "run_current_price" => signed_sum(state, leg_prices, :price),
       "run_underlying_price" => spot
     }
 
@@ -744,8 +763,8 @@ defmodule TradingOptionsSim.ComboMonitor do
 
   # --- fills ----------------------------------------------------------------
 
-  # Selling the combo sells its short legs and buys its long ones;
-  # buying it back does the reverse.
+  # Entering sells the short legs and buys the long ones; exiting does
+  # the reverse.
   defp leg_action(%{side: "short"}, :entry), do: "sell"
   defp leg_action(%{side: "long"}, :entry), do: "buy"
   defp leg_action(%{side: "short"}, :exit), do: "buy"
@@ -821,13 +840,24 @@ defmodule TradingOptionsSim.ComboMonitor do
     end
   end
 
-  defp net_of(fills), do: Combo.net_price(Enum.map(fills, & &1.leg), Enum.map(fills, & &1.price))
+  defp net_of(state, fills),
+    do: Combo.net_price(Enum.map(fills, & &1.leg), Enum.map(fills, & &1.price), state.direction)
+
+  # What Combo's max loss takes: the credit received, negative for a debit.
+  defp credit(%{direction: "long"}, net), do: Decimal.negate(net)
+  defp credit(_state, net), do: net
 
   defp record_entry(state, snapshot, fills) do
-    net = net_of(fills)
+    net = net_of(state, fills)
 
-    with true <- Decimal.gt?(net, 0) || {:error, :no_credit},
-         {:ok, risk} <- Combo.risk_at_entry(state.legs, net, state.multiplier, state.quantity) do
+    with true <- Decimal.gt?(net, 0) || {:error, :net_not_positive},
+         {:ok, risk} <-
+           Combo.risk_at_entry(
+             state.legs,
+             credit(state, net),
+             state.multiplier,
+             state.quantity
+           ) do
       # Once per entry: for "atr" this is a remote lookup.
       levels = ContractMonitor.risk_levels(state, net, snapshot)
       mark = decimal(snapshot["run_current_price"])
@@ -836,8 +866,9 @@ defmodule TradingOptionsSim.ComboMonitor do
       # ask, so it sits below the net leg price the stop is checked on;
       # on wide legs that price is already at the stop and the combo would
       # stop out on the next tick and re-enter, as single legs did on
-      # 2026-11-04. See ContractMonitor.entry_guard_hit/4.
-      case ContractMonitor.entry_guard_hit("short", net, levels, mark) do
+      # 2026-11-04. A debit is the mirror image: paid above the leg price.
+      # See ContractMonitor.entry_guard_hit/4.
+      case ContractMonitor.entry_guard_hit(state.direction, net, levels, mark) do
         nil ->
           write_entry(state, snapshot, fills, net, risk, levels)
 
@@ -912,7 +943,8 @@ defmodule TradingOptionsSim.ComboMonitor do
         ContractMonitor.clear_entry_guard_log()
 
         Logger.info(
-          "ComboMonitor: #{state.symbol} #{state.structure} #{state.expiry} entered for a #{Decimal.to_string(net)} credit"
+          "ComboMonitor: #{state.symbol} #{state.structure} #{state.expiry} entered for a #{Decimal.to_string(net)} " <>
+            if(state.direction == "long", do: "debit", else: "credit")
         )
 
         Sim.maybe_mark_prior_run_as_churn(state.strategy_version.id, run)
@@ -938,12 +970,14 @@ defmodule TradingOptionsSim.ComboMonitor do
     context = ContractMonitor.market_context()
     now = DateTime.utc_now()
     run = Sim.get_sim_run!(state.sim_run_id)
-    net = net_of(fills)
+    net = net_of(state, fills)
     entry_net = run.entry_price || Decimal.new(0)
 
     realized =
-      entry_net
-      |> Decimal.sub(net)
+      if(state.direction == "long",
+        do: Decimal.sub(net, entry_net),
+        else: Decimal.sub(entry_net, net)
+      )
       |> Decimal.mult(state.multiplier)
       |> Decimal.mult(state.quantity)
 

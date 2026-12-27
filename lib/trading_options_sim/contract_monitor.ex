@@ -20,7 +20,7 @@ defmodule TradingOptionsSim.ContractMonitor do
   ## v1 scope
 
   Single-leg long/short only. Multi-leg combos (credit verticals, iron
-  condors) run in `TradingOptionsSim.ComboMonitor`, which reuses this
+  condors, long straddles) run in `TradingOptionsSim.ComboMonitor`, which reuses this
   module's `@doc false` helpers (gating, fill pricing, commissions, risk
   levels, snapshot keys) so the two price and gate trades identically.
   Pricing defaults to synthetic
@@ -914,7 +914,8 @@ defmodule TradingOptionsSim.ContractMonitor do
         take_profit_price: take_profit_price,
         underlying_at_entry: number_or_nil(snapshot["run_underlying_price"]),
         atr20m: ladder_atr20m(state),
-        min_hold_seconds: state.min_hold_seconds
+        min_hold_seconds: state.min_hold_seconds,
+        max_hold_sessions: TradingOptionsSim.HoldLimit.max_sessions(state.strategy_version)
       })
 
     Map.put(state, :stop_ladders, [ladder | Map.get(state, :stop_ladders, [])])
@@ -1773,11 +1774,19 @@ defmodule TradingOptionsSim.ContractMonitor do
 
     case risk_exit(state, snapshot) do
       {nil, state} ->
-        if min_hold_elapsed?(state) and RuleEngine.evaluate(state.exit_rule, snapshot) and
-             session_open?(state) do
-          submit_exit(state, snapshot, "rule_exit")
-        else
-          state
+        cond do
+          not session_open?(state) ->
+            state
+
+          # The time stop, see TradingOptionsSim.HoldLimit.
+          TradingOptionsSim.HoldLimit.reached?(state, DateTime.utc_now()) ->
+            submit_exit(state, snapshot, "max_hold")
+
+          min_hold_elapsed?(state) and RuleEngine.evaluate(state.exit_rule, snapshot) ->
+            submit_exit(state, snapshot, "rule_exit")
+
+          true ->
+            state
         end
 
       # Same session gate as a rule exit: a real stop only executes in
@@ -2772,8 +2781,8 @@ defmodule TradingOptionsSim.ContractMonitor do
   (the price the levels will be checked on) is through the stop or the
   take-profit a fill at `price` would set, or less than a quarter of the
   way from that level back to `price`; nil otherwise. A combo passes its
-  net credit as `price` and its net leg price as `mark`, direction
-  "short".
+  net credit or debit as `price` and its net leg price as `mark`, in its
+  own direction.
   """
   def entry_guard_hit(_direction, _price, _levels, nil), do: nil
 

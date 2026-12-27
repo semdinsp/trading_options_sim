@@ -4,7 +4,7 @@ defmodule TradingOptionsSim.Sim.SimRunStopLadder do
   `rung_kind` "premium" (value = stop %, nil = no stop), "underlying"
   (value = multiple of the 20-minute ATR) or "time" (value = minutes),
   each `with_tp` or without the version's take-profit. `exit_reason` is
-  "stop", "tp", "rule" or "eod"; `r_net` is net P&L over premium at
+  "stop", "tp", "max_hold", "rule" or "eod"; `r_net` is net P&L over premium at
   risk, as `Sim`'s R. Written by `ContractMonitor`, read by
   `Sim.stop_sizing/2`.
   """
