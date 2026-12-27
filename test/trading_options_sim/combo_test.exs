@@ -2,7 +2,7 @@ defmodule TradingOptionsSim.ComboTest do
   use TradingOptionsSim.DataCase, async: true
 
   alias TradingOptionsSim.{Combo, ContractSelector, Sim}
-  alias TradingOptionsSim.Sim.{SimRun, SimRunLeg}
+  alias TradingOptionsSim.Sim.{SimRun, SimRunLeg, StrategyVersion}
 
   defp d(s), do: Decimal.new(s)
 
@@ -140,6 +140,47 @@ defmodule TradingOptionsSim.ComboTest do
       sized = put_in(config, ["multi_leg", "width"], 5)
       assert [error] = Combo.config_errors(sized, "long")
       assert error =~ "does not apply"
+    end
+  end
+
+  describe "stops that don't work on combos" do
+    defp combo_changeset(structure, direction, risk_controls) do
+      multi_leg =
+        if structure == "long_straddle",
+          do: %{"structure" => structure},
+          else: %{"structure" => structure, "short_offset" => 5, "width" => 5}
+
+      StrategyVersion.changeset(%StrategyVersion{}, %{
+        version: 1,
+        direction: direction,
+        position_sizing: %{"method" => "fixed_qty", "qty" => 1},
+        params: %{"risk_controls" => risk_controls},
+        option_leg_config: %{
+          "expiry_selection" => "dte_target",
+          "dte_target" => 90,
+          "multi_leg" => multi_leg
+        }
+      })
+    end
+
+    test "underlying_atr is refused on any combo, atr on a straddle" do
+      for {structure, direction, method} <- [
+            {"iron_condor", "short", "underlying_atr"},
+            {"long_straddle", "long", "underlying_atr"},
+            {"long_straddle", "long", "atr"}
+          ] do
+        errors = combo_changeset(structure, direction, %{"method" => method}).errors
+
+        assert Enum.any?(errors, fn {k, {msg, _}} -> k == :params and msg =~ "doesn't work on" end)
+      end
+
+      percent = %{
+        "method" => "percent_of_entry",
+        "stop_loss_percent" => 30,
+        "take_profit_percent" => 30
+      }
+
+      refute Keyword.has_key?(combo_changeset("long_straddle", "long", percent).errors, :params)
     end
   end
 

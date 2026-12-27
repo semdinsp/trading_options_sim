@@ -914,7 +914,8 @@ defmodule TradingOptionsSim.ContractMonitor do
         take_profit_price: take_profit_price,
         underlying_at_entry: number_or_nil(snapshot["run_underlying_price"]),
         atr20m: ladder_atr20m(state),
-        min_hold_seconds: state.min_hold_seconds
+        min_hold_seconds: state.min_hold_seconds,
+        max_hold_sessions: TradingOptionsSim.HoldLimit.max_sessions(state.strategy_version)
       })
 
     Map.put(state, :stop_ladders, [ladder | Map.get(state, :stop_ladders, [])])

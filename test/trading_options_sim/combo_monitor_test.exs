@@ -624,7 +624,7 @@ defmodule TradingOptionsSim.ComboMonitorTest do
   end
 
   describe "roll_expiring/2 on combos" do
-    defp rollable(symbol, expiry \\ @expiry) do
+    defp rollable(symbol, expiry \\ @expiry, overrides \\ []) do
       {:ok, pool} =
         Sim.create_target_pool(%{name: "Combo roll #{System.unique_integer([:positive])}"})
 
@@ -636,14 +636,14 @@ defmodule TradingOptionsSim.ComboMonitorTest do
         |> Repo.update()
 
       {:ok, [pid], _} =
-        activate_on(version, symbol, Enum.map(legs(), &%{&1 | expiry: expiry}))
+        activate_on(version, symbol, Enum.map(legs(), &%{&1 | expiry: expiry}), overrides)
 
       {version, pid}
     end
 
     # activate/1 needs the hub to resolve legs, so start from an open flat
     # run's monitor directly under the app's supervisor.
-    defp activate_on(version, symbol, legs) do
+    defp activate_on(version, symbol, legs, overrides) do
       {:ok, run} =
         Sim.open_sim_run(version, %{
           symbol: symbol,
@@ -661,6 +661,8 @@ defmodule TradingOptionsSim.ComboMonitorTest do
         structure: "put_credit_spread",
         legs: legs
       ]
+
+      opts = Keyword.merge(opts, overrides)
 
       {:ok, pid} =
         DynamicSupervisor.start_child(TradingOptionsSim.MonitorSupervisor, %{
@@ -737,6 +739,28 @@ defmodule TradingOptionsSim.ComboMonitorTest do
 
       assert SimActivator.roll_expiring(version, resolve_combo: resolver("165", "160")) == :none
       assert ComboMonitor.whereis(version.id, "CRL4") == pid
+    end
+
+    # A supervisor shutdown skips terminate/2 (monitors don't trap exits),
+    # which left the old legs' IBKR lines subscribed after every roll.
+    test "releases the old legs' option listeners" do
+      alias TradingOptionsSim.Pricing.IBKRLive
+
+      occs = ["CRL9_A", "CRL9_B"]
+
+      legs =
+        for {leg, occ} <- Enum.zip(legs(), occs), do: Map.put(leg, :occ_symbol, occ)
+
+      {version, pid} = rollable("CRL9", @expiry, legs: legs, pricing_backend: :ibkr_live)
+      _ = ContractMonitor.snapshot(pid)
+      listeners = Enum.map(occs, &IBKRLive.whereis/1)
+      assert Enum.all?(listeners, &is_pid/1)
+      refs = Enum.map(listeners, &Process.monitor/1)
+
+      assert {:rolled, ["CRL9"], []} =
+               SimActivator.roll_expiring(version, resolve_combo: resolver("165", "160"))
+
+      for ref <- refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, 1_000)
     end
 
     test "keeps a combo that entered while the lookup ran" do

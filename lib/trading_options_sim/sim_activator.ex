@@ -630,11 +630,23 @@ defmodule TradingOptionsSim.SimActivator do
       end
 
     if run, do: flatten_and_close(pid, run)
+    stop_process(pid)
+  end
 
-    case DynamicSupervisor.terminate_child(TradingOptionsSim.MonitorSupervisor, pid) do
-      :ok -> true
-      {:error, :not_found} -> false
-    end
+  @stop_timeout_ms 15_000
+
+  # GenServer.stop, not DynamicSupervisor.terminate_child: monitors don't
+  # trap exits, so a supervisor shutdown kills them without terminate/2,
+  # which is what detaches their IBKR option listeners. Until 2026-12-28
+  # every roll and deactivation left its listener attached, holding a
+  # trading_hub line until the node restarted. A :transient child that
+  # stops with :shutdown isn't restarted.
+  defp stop_process(pid) do
+    GenServer.stop(pid, :shutdown, @stop_timeout_ms)
+    true
+  catch
+    :exit, _ ->
+      DynamicSupervisor.terminate_child(TradingOptionsSim.MonitorSupervisor, pid) == :ok
   end
 
   @doc false

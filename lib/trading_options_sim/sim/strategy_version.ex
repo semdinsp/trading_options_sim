@@ -629,8 +629,33 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
           else: errors
       end)
       |> Enum.reduce(changeset, &add_error(&2, :option_leg_config, &1))
+      |> validate_combo_stop(config)
     else
       changeset
+    end
+  end
+
+  # ComboMonitor checks stops on the combo's net price only, so an
+  # underlying stop would never fire. "atr" carries the underlying's ATR
+  # into premium by delta, and an at-the-money straddle's net delta is
+  # about zero, which would put the stop on top of the entry.
+  defp validate_combo_stop(changeset, config) do
+    method = get_in(get_field(changeset, :params) || %{}, ["risk_controls", "method"])
+    structure = get_in(config, ["multi_leg", "structure"])
+
+    cond do
+      method == "underlying_atr" ->
+        add_error(changeset, :params, "risk_controls \"underlying_atr\" doesn't work on combos")
+
+      method == "atr" and structure == "long_straddle" ->
+        add_error(
+          changeset,
+          :params,
+          "risk_controls \"atr\" doesn't work on a long_straddle (its net delta is near zero)"
+        )
+
+      true ->
+        changeset
     end
   end
 

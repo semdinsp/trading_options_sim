@@ -66,6 +66,19 @@ defmodule TradingOptionsSim.StopLadderTest do
     assert Enum.count(l.rungs, & &1.with_tp) == 14
   end
 
+  test "max_hold_sessions closes every open rung, at the limit and not before" do
+    # @t0 is a Friday at 10:00 ET.
+    monday = ~U[2026-11-30 15:00:00Z]
+    tuesday = ~U[2026-12-01 15:00:00Z]
+    l = ladder(%{max_hold_sessions: 2, min_hold_seconds: 90 * 86_400})
+
+    {l, []} = StopLadder.step(l, tick("10.00", 100.0), monday)
+    {l, rows} = StopLadder.step(l, tick("10.00", 100.0), tuesday)
+
+    assert StopLadder.done?(l)
+    assert row(rows, "premium", nil, false).exit_reason == "max_hold"
+  end
+
   test "without a daily ATR there are no underlying rungs" do
     assert Enum.all?(ladder(%{atr20m: nil}).rungs, &(&1.kind != "underlying"))
   end
