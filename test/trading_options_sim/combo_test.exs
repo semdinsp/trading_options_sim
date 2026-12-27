@@ -143,6 +143,24 @@ defmodule TradingOptionsSim.ComboTest do
     end
   end
 
+  describe "moved?/4" do
+    # SPY's grid is $5, so two steps is $10.
+    defp condor(strikes, expiry \\ "20270219") do
+      for {strike, i} <- Enum.with_index(strikes),
+          do: %{leg_index: i, strike: Decimal.new(strike), expiry: expiry}
+    end
+
+    test "only when the expiry or some strike has moved far enough" do
+      current = condor([735, 715, 745, 765])
+
+      refute Combo.moved?("SPY", current, condor([735, 715, 745, 765]), 2)
+      refute Combo.moved?("SPY", current, condor([740, 720, 750, 770]), 2)
+      assert Combo.moved?("SPY", current, condor([745, 725, 755, 775]), 2)
+      assert Combo.moved?("SPY", current, condor([735, 715, 745, 755]), 2)
+      assert Combo.moved?("SPY", current, condor([735, 715, 745, 765], "20270319"), 2)
+    end
+  end
+
   describe "config_errors/2" do
     test "a valid credit combo has no errors" do
       config = combo_config(%{"structure" => "iron_condor", "short_offset" => 20, "width" => 5})

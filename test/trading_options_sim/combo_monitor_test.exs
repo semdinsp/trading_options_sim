@@ -390,7 +390,7 @@ defmodule TradingOptionsSim.ComboMonitorTest do
       version
     end
 
-    defp start_straddle(version, symbol) do
+    defp start_straddle(version, symbol, overrides \\ []) do
       {:ok, run} =
         Sim.open_sim_run(version, %{
           symbol: symbol,
@@ -414,6 +414,8 @@ defmodule TradingOptionsSim.ComboMonitorTest do
         legs: legs,
         exchange: always_open_exchange()
       ]
+
+      opts = Keyword.merge(opts, overrides)
 
       {:ok, pid} =
         start_supervised(%{
@@ -490,7 +492,7 @@ defmodule TradingOptionsSim.ComboMonitorTest do
       assert Decimal.equal?(run.exit_price, d("10"))
     end
 
-    test "max_hold_sessions closes it, ahead of min_hold, and not a session early" do
+    test "max_hold_sessions closes it, even inside min_hold_seconds" do
       params = %{"max_hold_sessions" => 3, "min_hold_seconds" => 90 * 86_400}
       {pid, run} = start_straddle(straddle_fixture(params), "STR6")
       tick(pid, "STR6", 150.0)
@@ -503,6 +505,115 @@ defmodule TradingOptionsSim.ComboMonitorTest do
       assert entered(run.id).exit_reason == "max_hold"
     end
 
+    test "max_hold_sessions waits for the session to open" do
+      {pid, _run} = start_straddle(straddle_fixture(%{"max_hold_sessions" => 3}), "STR8")
+      tick(pid, "STR8", 150.0)
+
+      # An exchange with no seeded session reads as closed.
+      :sys.replace_state(
+        pid,
+        &%{
+          &1
+          | entered_at: DateTime.add(DateTime.utc_now(), -14, :day),
+            exchange: "NO_SUCH_EXCHANGE"
+        }
+      )
+
+      tick(pid, "STR8", 150.0)
+      assert ContractMonitor.snapshot(pid).position_open?
+    end
+
+    # Both legs quoted 5.00 x 7.00 around a price of 6.00.
+    defp start_quoted_straddle(symbol, stop_percent) do
+      params = %{
+        "risk_controls" => %{
+          "method" => "percent_of_entry",
+          "stop_loss_percent" => stop_percent,
+          "take_profit_percent" => 60
+        }
+      }
+
+      occs = ["#{symbol}_P", "#{symbol}_C"]
+
+      legs =
+        for {{right, occ}, i} <- Enum.with_index(Enum.zip(["P", "C"], occs)) do
+          %{
+            leg_index: i,
+            right: right,
+            side: "long",
+            strike: d("150"),
+            expiry: @expiry,
+            ratio: 1,
+            occ_symbol: occ
+          }
+        end
+
+      {pid, run} =
+        start_straddle(straddle_fixture(params), symbol,
+          legs: legs,
+          pricing_backend: :ibkr_live
+        )
+
+      _ = ContractMonitor.snapshot(pid)
+
+      for occ <- occs do
+        listener = TradingOptionsSim.Pricing.IBKRLive.whereis(occ)
+
+        on_exit(fn ->
+          DynamicSupervisor.terminate_child(TradingOptionsSim.MonitorSupervisor, listener)
+        end)
+
+        for data <- [
+              %{
+                implied_vol: 0.3,
+                delta: 0.5,
+                opt_price: 6.0,
+                gamma: 0.02,
+                vega: 0.15,
+                theta: -0.03,
+                und_price: 150.0
+              },
+              %{bid: 5.0, bid_size: 10},
+              %{ask: 7.0, ask_size: 10}
+            ] do
+          message =
+            %{type: :price, symbol: occ, source: :ibkr, data: data}
+            |> Map.put(:__struct__, TradingHub.Message)
+
+          Phoenix.PubSub.broadcast(TradingOptionsSim.PubSub, "prices:#{occ}", message)
+        end
+
+        {:ok, _} = TradingOptionsSim.Pricing.IBKRLive.latest(occ)
+      end
+
+      {pid, run}
+    end
+
+    test "with quotes it pays up from mid to enter and gives up from mid to exit" do
+      {pid, run} = start_quoted_straddle("STRQ1", 30)
+      tick(pid, "STRQ1", 150.0)
+
+      snap = ContractMonitor.snapshot(pid)
+      assert snap.last_snapshot["run_bid"] == 10.0
+      assert snap.last_snapshot["run_ask"] == 14.0
+
+      # A quarter of each leg's 2.00 spread: 6.50 in.
+      assert Decimal.equal?(entered(run.id).entry_price, d("13.00"))
+
+      :ok = ContractMonitor.force_close(pid, :manual)
+      run = entered(run.id)
+      assert Decimal.lt?(run.exit_price, d("12.00"))
+      assert Decimal.lt?(run.realized_pnl, 0)
+    end
+
+    test "a book so wide that the stop is already near the mark blocks the entry" do
+      # Debit 13.00 with a 10% stop: 11.70, and the mark is 12.00.
+      {pid, run} = start_quoted_straddle("STRQ2", 10)
+      tick(pid, "STRQ2", 150.0)
+      refute ContractMonitor.snapshot(pid).position_open?
+      assert fills(run.id, "entry") == []
+    end
+
     test "without max_hold_sessions a long hold stays open" do
       {pid, _run} = start_straddle(straddle_fixture(), "STR7")
       tick(pid, "STR7", 150.0)
@@ -513,7 +624,7 @@ defmodule TradingOptionsSim.ComboMonitorTest do
   end
 
   describe "roll_expiring/2 on combos" do
-    defp rollable(symbol) do
+    defp rollable(symbol, expiry \\ @expiry) do
       {:ok, pool} =
         Sim.create_target_pool(%{name: "Combo roll #{System.unique_integer([:positive])}"})
 
@@ -525,7 +636,7 @@ defmodule TradingOptionsSim.ComboMonitorTest do
         |> Repo.update()
 
       {:ok, [pid], _} =
-        activate_on(version, symbol, legs())
+        activate_on(version, symbol, Enum.map(legs(), &%{&1 | expiry: expiry}))
 
       {version, pid}
     end
@@ -536,7 +647,7 @@ defmodule TradingOptionsSim.ComboMonitorTest do
       {:ok, run} =
         Sim.open_sim_run(version, %{
           symbol: symbol,
-          expiry: @expiry,
+          expiry: hd(legs).expiry,
           strike: d("145"),
           right: "P",
           direction: "short",
@@ -626,6 +737,52 @@ defmodule TradingOptionsSim.ComboMonitorTest do
 
       assert SimActivator.roll_expiring(version, resolve_combo: resolver("165", "160")) == :none
       assert ComboMonitor.whereis(version.id, "CRL4") == pid
+    end
+
+    test "keeps a combo that entered while the lookup ran" do
+      {version, pid} = rollable("CRL6")
+      moved = resolver("165", "160")
+
+      enter_then_resolve = fn symbol, config ->
+        tick(pid, "CRL6", 150.0)
+        moved.(symbol, config)
+      end
+
+      assert {:rolled, [], [{"CRL6", :entered}]} =
+               SimActivator.roll_expiring(version, resolve_combo: enter_then_resolve)
+
+      assert ContractMonitor.snapshot(pid).position_open?
+    end
+
+    test "an expiring combo survives a lookup that may clear, not a permanent failure" do
+      tomorrow =
+        DateTime.now!("America/New_York")
+        |> DateTime.to_date()
+        |> Date.add(1)
+        |> Calendar.strftime("%Y%m%d")
+
+      {version, pid} = rollable("CRL7", tomorrow)
+      fail = fn reason -> [resolve_combo: fn _, _ -> {:error, reason} end] end
+
+      assert {:rolled, [], [{"CRL7", :no_spot}]} =
+               SimActivator.roll_expiring(version, fail.(:no_spot))
+
+      assert ComboMonitor.whereis(version.id, "CRL7") == pid
+
+      assert {:rolled, [], []} = SimActivator.roll_expiring(version, fail.(:no_listed_contract))
+      assert ComboMonitor.whereis(version.id, "CRL7") == nil
+      assert Sim.list_open_sim_runs(version) == []
+    end
+
+    test "the daily roll covers active combos" do
+      {version, pid} = rollable("CRL8")
+      {:ok, _} = Sim.mark_activated(version)
+
+      # No hub in tests, so the real lookup fails and the combo is kept.
+      assert {:rolled, [], [{"CRL8", _reason}]} =
+               SimActivator.roll_expiring_contracts() |> Map.new() |> Map.get(version.id)
+
+      assert ComboMonitor.whereis(version.id, "CRL8") == pid
     end
 
     test "keeps its contracts when the lookup fails, for the later retry" do

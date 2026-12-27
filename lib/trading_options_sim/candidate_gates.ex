@@ -50,7 +50,7 @@ defmodule TradingOptionsSim.CandidateGates do
   # Gate X: exits that close a trade without the exit rule firing
   # (trailing and ratchet stops record as "stop_loss"; the run's
   # context["stop_kind"] tells them apart from the initial stop).
-  @forced_exit_reasons ~w(eod_flatten expiry stop_loss take_profit)
+  @forced_exit_reasons ~w(eod_flatten expiry stop_loss take_profit max_hold)
   @non_trade_exit_reasons ~w(manual_no_entry orphaned)
   @churn_exclusion_ratio_threshold Decimal.new("0.20")
   @recency_day_limit 3
@@ -71,7 +71,8 @@ defmodule TradingOptionsSim.CandidateGates do
     statistical: "Statistical: 95% lower bound on expectancy above 0 R",
     economic: "Economic: expectancy clears round-trip commission",
     dollars_agree: "Dollars: net realized P&L is positive",
-    exit_logic: "Exit logic: under 70% of exits forced (EOD flatten, expiry, stop, target)",
+    exit_logic:
+      "Exit logic: under 70% of exits forced (EOD flatten, expiry, stop, target, time stop)",
     churn: "Churn: excluded trades under 20% of the total",
     recency: "Recency: traded within the last #{@recency_day_limit} calendar days",
     regime_concentration: "Regime: no single regime contributes over half the P&L",

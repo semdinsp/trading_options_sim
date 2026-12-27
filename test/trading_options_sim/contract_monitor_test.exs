@@ -809,6 +809,20 @@ defmodule TradingOptionsSim.ContractMonitorTest do
       assert Sim.get_sim_run!(run.id).exit_reason == "max_hold"
     end
 
+    test "waits for the session to open" do
+      params = %{"max_hold_sessions" => 3}
+      {pid, _run} = start_monitor(version_fixture(@hold_rules, params), contract_key("MAXH3"))
+
+      broadcast_underlying_price("MAXH3", 150.0)
+      sync(pid)
+      backdate_two_weeks(pid)
+      # An exchange with no seeded session reads as closed.
+      :sys.replace_state(pid, &%{&1 | exchange: "NO_SUCH_EXCHANGE"})
+      broadcast_underlying_price("MAXH3", 150.0)
+      sync(pid)
+      assert ContractMonitor.snapshot(pid).position_open?
+    end
+
     test "without it, a long hold stays open" do
       {pid, _run} = start_monitor(version_fixture(@hold_rules), contract_key("MAXH2"))
 

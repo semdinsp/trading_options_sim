@@ -489,7 +489,7 @@ defmodule TradingOptionsSimWeb.StrategyVersionDetailLive do
 
     # Quotes are per share; a contract is `multiplier` shares. For a long
     # this premium is paid in full up front -- the capital at risk. A
-    # short (or a combo, whose entry is the net credit) receives it, and
+    # short (or a combo sold for a net credit) receives it, and
     # its capital is the margin or max loss recorded as risk_at_entry.
     cost_to_buy = if is_number(entry), do: entry * multiplier * qty
     legs = combo_legs(snapshot)

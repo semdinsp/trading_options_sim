@@ -62,7 +62,7 @@ defmodule TradingOptionsSim.Sim.SimRun do
 
     # nil for a single-leg run. For a multi-leg combo, the structure
     # name (TradingOptionsSim.Combo.structures/0); its contracts are then
-    # in `legs`, and strike/right above hold the primary short leg.
+    # in `legs`, and strike/right above hold Combo.primary_leg/1.
     field :structure, :string
 
     has_many :sim_fills, TradingOptionsSim.Sim.SimFill

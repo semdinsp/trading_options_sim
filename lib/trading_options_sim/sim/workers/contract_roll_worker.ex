@@ -4,7 +4,8 @@ defmodule TradingOptionsSim.Sim.Workers.ContractRollWorker do
   US open in both EDT (13:30 UTC) and EST (14:30 UTC). Moves flat
   monitors whose contract has reached its expiry window, or whose
   `atm_offset` strike has drifted from today's target (see
-  `SimActivator.flat_and_drifted?/2`), onto a fresh contract, and
+  `SimActivator.flat_and_drifted?/2`), onto a fresh contract, does the
+  same for flat combos whose legs have moved (`Combo.moved?/4`), and
   deactivates versions whose pinned expiry is spent. See
   `TradingOptionsSim.SimActivator.roll_expiring_contracts/0`.
 

@@ -192,8 +192,8 @@ defmodule TradingOptionsSim.SimActivator do
 
   @doc """
   Moves every flat monitor whose contract has reached its expiry window
-  onto a freshly resolved contract, across all active single-leg
-  versions. Run each weekday morning by `ContractRollWorker`.
+  onto a freshly resolved contract, and every flat combo whose legs have
+  moved, across all active versions. Run each weekday morning by `ContractRollWorker`.
 
   Why it exists: a monitor keeps its contract for life. After an exit
   it opens the next run on the same contract (`ensure_open_run/1`), and
@@ -257,7 +257,9 @@ defmodule TradingOptionsSim.SimActivator do
   A flat combo is re-resolved on every roll, as a fresh activation would
   be, and moves when that gives another expiry (a `dte_target` config's
   contract has aged past its target) or any leg `recentre_steps/0` grid
-  steps or more away (`Combo.moved?/4`). Until 2026-12-28 combos were
+  steps or more away (`Combo.moved?/4`). A failed lookup, even a permanent
+  one, stops a combo only when its own contracts are in the expiry window
+  (or, for a lookup that may clear, already expired). Until 2026-12-28 combos were
   never rolled, so one waiting on its entry rule kept its activation-day
   strikes and expiry for life.
 
@@ -366,7 +368,9 @@ defmodule TradingOptionsSim.SimActivator do
         end
 
       {:error, reason} ->
-        if reason in @transient_resolve_errors or not flat_and_expiring?(snap) do
+        transient? = reason in @transient_resolve_errors and not expired?(snap)
+
+        if transient? or not flat_and_expiring?(snap) do
           keep_monitor(version, member.symbol, snap, reason)
         else
           stop_monitor(pid, Sim.list_open_sim_runs(version))

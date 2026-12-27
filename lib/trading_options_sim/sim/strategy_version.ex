@@ -376,6 +376,8 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
       after a losing exit (net P&L below 0); a winning exit keeps the
       plain cooldown. Single-leg versions only: `ComboMonitor` ignores it.
       See `ContractMonitor.cooled_down?/2`.
+    * `"max_hold_sessions"`: a positive integer, the time stop. See
+      `TradingOptionsSim.HoldLimit`.
     * `"stop_trigger"`: `"current"` (the default) or `"mid_confirmed"`:
       the stop is judged on the quote mid, deferred while the spread is
       over 15% of the mid, and fires on a second breaching tick at least

@@ -20,7 +20,7 @@ defmodule TradingOptionsSim.ContractMonitor do
   ## v1 scope
 
   Single-leg long/short only. Multi-leg combos (credit verticals, iron
-  condors) run in `TradingOptionsSim.ComboMonitor`, which reuses this
+  condors, long straddles) run in `TradingOptionsSim.ComboMonitor`, which reuses this
   module's `@doc false` helpers (gating, fill pricing, commissions, risk
   levels, snapshot keys) so the two price and gate trades identically.
   Pricing defaults to synthetic
@@ -2780,8 +2780,8 @@ defmodule TradingOptionsSim.ContractMonitor do
   (the price the levels will be checked on) is through the stop or the
   take-profit a fill at `price` would set, or less than a quarter of the
   way from that level back to `price`; nil otherwise. A combo passes its
-  net credit as `price` and its net leg price as `mark`, direction
-  "short".
+  net credit or debit as `price` and its net leg price as `mark`, in its
+  own direction.
   """
   def entry_guard_hit(_direction, _price, _levels, nil), do: nil
 

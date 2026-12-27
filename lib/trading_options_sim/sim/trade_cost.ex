@@ -19,8 +19,9 @@ defmodule TradingOptionsSim.Sim.TradeCost do
   `context["risk_basis"]` is `"reg_t_margin"` (every short run since the
   2026-10-17 backfill). A multi-leg combo run (`context["risk_basis"]`
   `"max_loss"`) records the structure's maximum loss there instead, and
-  that is its capital. For a combo `entry_price` is the NET credit, so
-  "cost to buy" is the credit received. A short run without either stamp recorded the
+  that is its capital. For a combo sold for a credit
+  `entry_price` is the NET credit, so "cost to buy" is the credit received;
+  for a long straddle it is the net debit paid, as for any long. A short run without either stamp recorded the
   premium there, so its `capital`/`return_pct` stay `nil` rather than a
   number that looks right and isn't.
 
