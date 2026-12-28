@@ -556,6 +556,8 @@ defmodule TradingOptionsSim.Sim do
     end
   end
 
+  @retired_live_tag "retired-live"
+
   @doc """
   Records a link to `live_strategy_app`'s own strategy record on a
   `test_portfolio`-stage version — `lifecycle_stage` stays
@@ -564,6 +566,14 @@ defmodule TradingOptionsSim.Sim do
   see `OPTIONS_SIM_ARCHITECTURE_PLAN.md` §4 for the corrected pull
   direction (this app never calls out to `trading_live`; `trading_live`
   calls in here).
+
+  `trading_live` unlinks a strategy when it is deactivated and links it
+  again when it is reactivated. So a version that `unlink_live_strategy/1`
+  moved to `quarantine` is accepted when the *same* live record links
+  again, and the unlink is undone: back to `test_portfolio` with its
+  original `test_portfolio_at`, `live_unlinked_at` cleared and the
+  `"retired-live"` tag removed. Any other version outside
+  `test_portfolio` is still refused.
   """
   @spec link_live_strategy(StrategyVersion.t(), String.t(), String.t()) ::
           {:ok, StrategyVersion.t()}
@@ -584,8 +594,42 @@ defmodule TradingOptionsSim.Sim do
     |> Repo.update()
   end
 
+  def link_live_strategy(
+        %StrategyVersion{
+          lifecycle_stage: "quarantine",
+          live_strategy_app: app,
+          live_strategy_id: id,
+          live_strategy_active: false,
+          live_unlinked_at: %DateTime{}
+        } = version,
+        app,
+        id
+      ) do
+    version = Repo.preload(version, :tags)
+
+    case Enum.find(version.tags, &(&1.name == @retired_live_tag)) do
+      nil -> {:error, :invalid_transition}
+      tag -> undo_live_retirement(version, tag)
+    end
+  end
+
   def link_live_strategy(%StrategyVersion{}, _live_strategy_app, _live_strategy_id) do
     {:error, :invalid_transition}
+  end
+
+  # Not promote_strategy_version/2: that would reset test_portfolio_at.
+  defp undo_live_retirement(version, tag) do
+    Repo.transaction(fn ->
+      with {:ok, restored} <-
+             version
+             |> StrategyVersion.relink_live_strategy_changeset()
+             |> Repo.update(),
+           {:ok, _untagged} <- remove_tag_from_strategy_version(restored, tag.id) do
+        get_strategy_version!(restored.id)
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
   end
 
   # A repeat link to the same live record (trading_live re-links its
@@ -605,8 +649,6 @@ defmodule TradingOptionsSim.Sim do
 
   defp linked_at(%StrategyVersion{}, _app, _id), do: DateTime.utc_now()
 
-  @retired_live_tag "retired-live"
-
   @doc """
   Unlinks `version` from whichever `live_strategy_app` it was linked to
   — called when that app kills/deletes/unpromotes the strategy it was
@@ -622,6 +664,7 @@ defmodule TradingOptionsSim.Sim do
   `live_unlinked_at`). The automatic retirement jobs skip any version
   with a `live_strategy_id`, which unlinking keeps, so it is not retired
   for losing. All three changes commit together or not at all.
+  `link_live_strategy/3` undoes them if the same live record links again.
   """
   @spec unlink_live_strategy(StrategyVersion.t()) ::
           {:ok, StrategyVersion.t()} | {:error, :not_linked} | {:error, Ecto.Changeset.t()}

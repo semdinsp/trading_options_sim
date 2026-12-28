@@ -337,6 +337,20 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
   end
 
   @doc """
+  Undoes a live retirement when the same live record links again: active
+  link, no `live_unlinked_at`, back in `test_portfolio`. Only
+  `Sim.link_live_strategy/3` calls it, after checking the version is one
+  that unlinking demoted.
+  """
+  def relink_live_strategy_changeset(strategy_version) do
+    change(strategy_version,
+      lifecycle_stage: "test_portfolio",
+      live_strategy_active: true,
+      live_unlinked_at: nil
+    )
+  end
+
+  @doc """
   The stop / exit configs this app can actually run, as errors on
   `:params` (empty when valid). Public so the promotion export applies
   the same rules.
