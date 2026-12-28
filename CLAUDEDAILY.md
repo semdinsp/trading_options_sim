@@ -309,7 +309,7 @@ config until they enter.
 **Time stop:** `params["max_hold_sessions"]` (single-leg and combo)
 closes a position after that many US sessions, exit reason `max_hold`
 (`TradingOptionsSim.HoldLimit`). It needs `overnight_hold: true` to ever
-fire. Single-leg versions export with it.
+fire. Versions export with it.
 
 **Rank by session, before and after costs** (since 2026-10-22, from
 trading_live's review). `lcb95` above is per *trade*, and same-day
@@ -495,7 +495,8 @@ that call easy: a short, current, evidenced list.
 3. **Exits:** gate `X` passes.
 4. **Exportable:** `TradingOptionsSim.Sim.PromotionExport.build(id)`
    returns `{:ok, _}`. It refuses versions with no `risk_controls`,
-   `atr` stops and combos. A refused version with an edge needs a
+   `atr` stops and combos other than long straddles (which run on paper
+   only in trading_live). A refused version with an edge needs a
    promotable fork (M6, source 1), not an exception.
 5. **Not a duplicate:** not a sibling of a `test_portfolio` or
    live-linked version that takes the same trades (the XLE VWAP Trend

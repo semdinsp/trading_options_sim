@@ -827,19 +827,11 @@ defmodule TradingOptionsSim.ComboMonitorTest do
   end
 
   describe "promotion" do
-    test "a combo is never exported to trading_live, even with valid risk controls" do
-      version = version_fixture()
+    alias TradingOptionsSim.Sim.PromotionExport
 
-      assert {:error, {:not_promotable, [reason]}} =
-               TradingOptionsSim.Sim.PromotionExport.build(version.id)
-
-      assert reason =~ "multi_leg"
-    end
-
-    test "a long_straddle with a time stop is refused for multi_leg only" do
-      {:ok, version} =
-        version_fixture()
-        |> Ecto.Changeset.change(
+    defp straddle(overrides \\ []) do
+      Map.merge(
+        %{
           direction: "long",
           option_leg_config: %{
             "expiry_selection" => "dte_target",
@@ -854,13 +846,76 @@ defmodule TradingOptionsSim.ComboMonitorTest do
               "take_profit_percent" => 30
             }
           }
-        )
-        |> Repo.update()
+        },
+        Map.new(overrides)
+      )
+    end
+
+    test "a credit spread is not exported, even with valid risk controls" do
+      version = version_fixture()
 
       assert {:error, {:not_promotable, [reason]}} =
-               TradingOptionsSim.Sim.PromotionExport.build(version.id)
+               PromotionExport.build(version.id)
 
       assert reason =~ "multi_leg"
+    end
+
+    test "credit structures are refused, naming the structure" do
+      for structure <- ["call_credit_spread", "iron_condor"] do
+        config = %{"multi_leg" => %{"structure" => structure, "short_offset" => 5, "width" => 5}}
+        assert [reason] = PromotionExport.combo_reasons(straddle(option_leg_config: config))
+        assert reason =~ structure
+      end
+    end
+
+    test "a long_straddle exports its leg config and params unchanged" do
+      straddle = straddle()
+      changes = Map.take(straddle, [:direction, :option_leg_config, :params])
+      {:ok, version} = version_fixture() |> Ecto.Changeset.change(changes) |> Repo.update()
+
+      assert {:ok, export} = PromotionExport.build(version.id)
+      assert export["direction"] == "long"
+      assert export["option_leg_config"] == straddle.option_leg_config
+      assert export["params"] == straddle.params
+      assert export["params"]["max_hold_sessions"] == 10
+    end
+
+    test "a long_straddle trading_live would reject is refused, saying why" do
+      config = straddle().option_leg_config
+      with_config = &straddle(option_leg_config: Map.merge(config, &1))
+
+      for {version, text} <- [
+            {straddle(direction: "short"), "direction"},
+            {with_config.(%{"right" => "C"}), "right"},
+            {with_config.(%{"strike_offset" => 1}), "strike_offset"},
+            {with_config.(%{"delta_target" => 0.5}), "delta_target"},
+            {with_config.(%{"strike_selection" => "delta"}), "strike_selection"},
+            {with_config.(%{"multi_leg" => %{"structure" => "long_straddle", "ratio" => 2}}),
+             "multi_leg.ratio"},
+            {with_config.(%{"multi_leg" => %{"structure" => "long_straddle", "width" => 5}}),
+             "width"}
+          ] do
+        assert [reason] = PromotionExport.combo_reasons(version)
+        assert reason =~ text
+      end
+
+      # Harmless values are not refused.
+      harmless = %{"strike_offset" => 0, "strike_selection" => "atm_offset", "right" => nil}
+      assert PromotionExport.combo_reasons(with_config.(harmless)) == []
+    end
+
+    test "a long_straddle with a delta-sized stop is refused; a single leg keeps volatility_multiple" do
+      for method <- ["underlying_atr", "volatility_multiple"] do
+        params = %{"risk_controls" => %{"method" => method}}
+        assert [reason] = PromotionExport.combo_reasons(straddle(params: params))
+        assert reason =~ method
+
+        single = straddle(params: params, option_leg_config: %{"right" => "P"})
+        assert PromotionExport.combo_reasons(single) == []
+      end
+
+      atr = %{"risk_controls" => %{"method" => "atr"}}
+      assert Enum.any?(PromotionExport.not_promotable_reasons(atr), &(&1 =~ "atr"))
     end
   end
 
