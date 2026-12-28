@@ -75,10 +75,10 @@ defmodule TradingOptionsSim.MixProject do
       {:bandit, "~> 1.5"},
       {:app_status, git: "https://github.com/semdinsp/app_status.git", tag: "v0.1.4"},
       {:trading_contract, git: "https://github.com/semdinsp/trading_contract.git", tag: "v0.2.1"},
-      {:ib_portfolio, git: "https://github.com/semdinsp/ib_portfolio.git", tag: "v0.1.2"},
+      {:ib_portfolio, git: "https://github.com/semdinsp/ib_portfolio.git", tag: "v0.1.3"},
       # Pinned to a release tag, like trading_live and trading_hub; it was a
       # path dep that followed whatever ../trading_core had checked out.
-      {:trading_core, git: "https://github.com/semdinsp/trading_core.git", tag: "v0.4.31"},
+      {:trading_core, git: "https://github.com/semdinsp/trading_core.git", tag: "v0.4.33"},
       {:track_experiment, git: "https://github.com/semdinsp/track_experiment.git", tag: "v0.3.5"},
       {:uuidv7, "~> 1.0"},
       {:anubis_mcp, "~> 2.0"},
