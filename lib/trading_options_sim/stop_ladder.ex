@@ -232,7 +232,7 @@ defmodule TradingOptionsSim.StopLadder do
   defp max_hold_reached?(ladder, now) do
     case Map.get(ladder, :max_hold_sessions) do
       nil -> false
-      max -> TradingOptionsSim.HoldLimit.sessions_held(ladder.entry_at, now) >= max
+      max -> TradingCore.MarketHours.sessions_held(ladder.entry_at, now) >= max
     end
   end
 
