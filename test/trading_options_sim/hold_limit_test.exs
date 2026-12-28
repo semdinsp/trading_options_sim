@@ -62,7 +62,11 @@ defmodule TradingOptionsSim.HoldLimitTest do
     alias TradingOptionsSim.Sim.PromotionExport
     assert PromotionExport.not_promotable_reasons(params) == []
 
-    assert ["max_hold_sessions" <> _] =
-             PromotionExport.not_promotable_reasons(Map.put(params, "max_hold_sessions", 10))
+    assert PromotionExport.not_promotable_reasons(Map.put(params, "max_hold_sessions", 10)) == []
+
+    for bad <- [0, "10"] do
+      assert ["max_hold_sessions" <> _] =
+               PromotionExport.not_promotable_reasons(Map.put(params, "max_hold_sessions", bad))
+    end
   end
 end
