@@ -794,7 +794,10 @@ defmodule TradingOptionsSim.ComboMonitorTest do
       assert ComboMonitor.whereis(version.id, "CRL7") == pid
 
       assert {:rolled, [], []} = SimActivator.roll_expiring(version, fail.(:no_listed_contract))
-      assert ComboMonitor.whereis(version.id, "CRL7") == nil
+      # The registry can list a stopped monitor for an instant, so whereis/2
+      # may still return the old pid here, but never a replacement's.
+      refute Process.alive?(pid)
+      assert ComboMonitor.whereis(version.id, "CRL7") in [nil, pid]
       assert Sim.list_open_sim_runs(version) == []
     end
 
