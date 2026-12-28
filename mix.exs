@@ -79,7 +79,7 @@ defmodule TradingOptionsSim.MixProject do
       # Pinned to a release tag, like trading_live and trading_hub; it was a
       # path dep that followed whatever ../trading_core had checked out.
       {:trading_core, git: "https://github.com/semdinsp/trading_core.git", tag: "v0.4.33"},
-      {:track_experiment, git: "https://github.com/semdinsp/track_experiment.git", tag: "v0.3.5"},
+      {:track_experiment, git: "https://github.com/semdinsp/track_experiment.git", tag: "v0.3.6"},
       {:uuidv7, "~> 1.0"},
       {:anubis_mcp, "~> 2.0"},
       {:oban, "~> 2.23"},
