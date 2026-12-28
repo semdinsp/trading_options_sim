@@ -58,19 +58,29 @@ defmodule TradingOptionsSim.Sim.PromotionExport do
       (`StrategyVersion.params_errors/1`).
     * an `"atr"` risk_controls method: trading_live has no ATR source
       for option stops yet, so it would run the 5%/10% default.
-    * a multi-leg combo (`option_leg_config.multi_leg`): trading_live
-      executes single-leg options only.
+    * a multi-leg combo (`option_leg_config.multi_leg`) other than a
+      `long_straddle`: credit spreads and iron condors need native IBKR
+      combo orders, which trading_live can't send.
+    * a `long_straddle` trading_live would refuse (`combo_reasons/1`,
+      matching its `Straddles.check_export/1`): a direction other than
+      `"long"`, a stop sized from delta (`"atr"`, `"underlying_atr"`,
+      `"volatility_multiple"`), or a leg setting it doesn't use.
+
+  Long straddles are exported since trading_live PR #472 (2026-12-28),
+  which runs them on paper only. It warns that it ignores `exit_strategy`
+  and that rules on `run_premium_daily_vol` never fire for a straddle.
 
   `params["max_hold_sessions"]` is exported unchanged: trading_live runs
   that time stop on option strategies since its PR #470 (2026-12-28), and
   like `StrategyVersion.params_errors/1` takes only a positive integer.
 
-  `"volatility_multiple"` versions are exported: both apps size them on
+  Single-leg `"volatility_multiple"` versions are exported: both apps size them on
   `run_premium_daily_vol` from `TradingCore.Options.Derived` at the entry
   tick (trading_core #67; trading_live #275). The one known difference is
   the IV input: this app's pricer vs IBKR's market IV.
   """
 
+  alias TradingOptionsSim.Combo
   alias TradingOptionsSim.ContractMonitor
   alias TradingOptionsSim.Repo
   alias TradingOptionsSim.Sim.StrategyVersion
@@ -83,7 +93,7 @@ defmodule TradingOptionsSim.Sim.PromotionExport do
     # A malformed id is "not found", not a cast crash (500).
     with {:ok, uuid} <- Ecto.UUID.cast(version_id),
          %StrategyVersion{} = version <- Repo.get(StrategyVersion, uuid) do
-      case not_promotable_reasons(version.params) ++ combo_reasons(version.option_leg_config) do
+      case not_promotable_reasons(version.params) ++ combo_reasons(version) do
         [] ->
           {:ok,
            version |> Repo.preload([:strategy, target_pool: :target_pool_members]) |> to_payload()}
@@ -117,17 +127,68 @@ defmodule TradingOptionsSim.Sim.PromotionExport do
   defp atr_reasons(%{"risk_controls" => %{"method" => "atr"}}),
     do: [
       "risk_controls.method \"atr\": trading_live can't size option stops from ATR yet; " <>
-        "promote a percent_of_entry or volatility_multiple fork instead"
+        "promote a percent_of_entry fork instead (or volatility_multiple, single-leg only)"
     ]
 
   defp atr_reasons(_params), do: []
 
-  # trading_live executes single-leg options only (no comboLegs in
-  # tws_api), so a combo would arrive there as a malformed single leg.
-  defp combo_reasons(leg_config) do
-    if TradingOptionsSim.Combo.combo?(leg_config),
-      do: ["option_leg_config.multi_leg: trading_live can't execute multi-leg combos yet"],
-      else: []
+  # Stops sized from delta; a straddle's net delta is near zero. "atr" is
+  # refused for every version by atr_reasons/1.
+  @straddle_refused_stops ~w(underlying_atr volatility_multiple)
+
+  @straddle_config_keys ~w(multi_leg expiry_selection dte_target strike_selection strike_offset right)
+
+  @doc """
+  Why trading_live would refuse a version's `multi_leg` config: empty for a
+  single-leg version and for a `long_straddle` it can run.
+  """
+  @spec combo_reasons(map()) :: [String.t()]
+  def combo_reasons(%{option_leg_config: config} = version) do
+    cond do
+      not Combo.combo?(config) ->
+        []
+
+      config["multi_leg"]["structure"] == "long_straddle" ->
+        Combo.config_errors(config, version.direction) ++
+          straddle_stop_reasons(version.params) ++ straddle_config_reasons(config)
+
+      true ->
+        [
+          "option_leg_config.multi_leg: trading_live runs long_straddle only, not " <>
+            inspect(config["multi_leg"]["structure"])
+        ]
+    end
+  end
+
+  defp straddle_stop_reasons(%{"risk_controls" => %{"method" => method}})
+       when method in @straddle_refused_stops,
+       do: [
+         "risk_controls.method #{inspect(method)}: it is sized from delta, and a straddle's " <>
+           "net delta is near zero; promote a percent_of_entry fork instead"
+       ]
+
+  defp straddle_stop_reasons(_params), do: []
+
+  # Combo.config_errors/2 already refuses short_offset and width.
+  defp straddle_config_reasons(config) do
+    unused =
+      for({key, value} <- config, key not in @straddle_config_keys, value != nil, do: key) ++
+        for(key <- ~w(right strike_offset), config[key] not in [nil, 0, 0.0], do: key) ++
+        for key <- Map.keys(config["multi_leg"]) -- ~w(structure short_offset width),
+            do: "multi_leg.#{key}"
+
+    strike_selection = config["strike_selection"]
+
+    for(
+      key <- unused,
+      do: "option_leg_config.#{key} does not apply to a long_straddle in trading_live"
+    ) ++
+      if strike_selection in [nil, "atm_offset"],
+        do: [],
+        else: [
+          "option_leg_config.strike_selection #{inspect(strike_selection)}: trading_live buys " <>
+            "a straddle at the listed strike nearest spot"
+        ]
   end
 
   defp to_payload(v) do
