@@ -307,8 +307,8 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
   end
 
   @doc """
-  Records a link to a `live_strategy_app`'s own strategy record. A linked
-  version is always in `test_portfolio`, and there is no "live" stage:
+  Records a link to a `live_strategy_app`'s own strategy record. Linking
+  puts the version in `test_portfolio`; there is no "live" stage:
   same "marker, not a stage advance" pattern
   `trading_system.promote_strategy_version(version, "live")` uses for
   `trading_live_linked_at`. Called by

@@ -583,12 +583,7 @@ defmodule TradingOptionsSim.Sim do
           | {:error, Ecto.Changeset.t()}
   def link_live_strategy(%StrategyVersion{id: id}, live_strategy_app, live_strategy_id) do
     Repo.transaction(fn ->
-      # Re-read under a lock, so a retire or unlink that commits after the
-      # caller loaded its struct is not overwritten.
-      version =
-        Repo.one!(from v in StrategyVersion, where: v.id == ^id, lock: "FOR UPDATE")
-        |> Repo.preload(:tags)
-
+      version = id |> lock_strategy_version!() |> Repo.preload(:tags)
       retired_tag = Enum.find(version.tags, &(&1.name == @retired_live_tag))
 
       with :ok <- check_linkable(version, retired_tag, live_strategy_app, live_strategy_id),
@@ -609,6 +604,13 @@ defmodule TradingOptionsSim.Sim do
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
+  end
+
+  # Linking and unlinking re-read the row under a lock, so neither decides
+  # on, or overwrites, a change committed after the caller loaded its struct.
+  # NO KEY: doesn't block inserts that reference the version (sim_runs).
+  defp lock_strategy_version!(id) do
+    Repo.one!(from v in StrategyVersion, where: v.id == ^id, lock: "FOR NO KEY UPDATE")
   end
 
   defp check_linkable(%StrategyVersion{lifecycle_stage: "test_portfolio"}, _tag, _app, _id),
@@ -670,13 +672,12 @@ defmodule TradingOptionsSim.Sim do
   """
   @spec unlink_live_strategy(StrategyVersion.t()) ::
           {:ok, StrategyVersion.t()} | {:error, :not_linked} | {:error, Ecto.Changeset.t()}
-  def unlink_live_strategy(%StrategyVersion{live_strategy_active: false}) do
-    {:error, :not_linked}
-  end
-
-  def unlink_live_strategy(%StrategyVersion{} = version) do
+  def unlink_live_strategy(%StrategyVersion{id: id}) do
     Repo.transaction(fn ->
-      with {:ok, unlinked} <-
+      version = lock_strategy_version!(id)
+
+      with :ok <- check_linked(version),
+           {:ok, unlinked} <-
              version
              |> StrategyVersion.unlink_live_strategy_changeset(%{
                "live_strategy_active" => false,
@@ -691,6 +692,9 @@ defmodule TradingOptionsSim.Sim do
       end
     end)
   end
+
+  defp check_linked(%StrategyVersion{live_strategy_active: true}), do: :ok
+  defp check_linked(%StrategyVersion{}), do: {:error, :not_linked}
 
   defp demote_after_live_retirement(%StrategyVersion{lifecycle_stage: "test_portfolio"} = v),
     do: downgrade_strategy_version(v, "quarantine")
