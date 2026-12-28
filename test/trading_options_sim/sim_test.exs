@@ -311,6 +311,36 @@ defmodule TradingOptionsSim.SimTest do
       assert Sim.get_strategy_version!(version.id).lifecycle_stage == "quarantine"
     end
 
+    test "linking after a promotion by hand clears the retirement markers too" do
+      {version, live_strategy_id} = unlinked_version_fixture()
+      {:ok, version} = Sim.promote_strategy_version(version, "test_portfolio")
+
+      assert {:ok, linked} = Sim.link_live_strategy(version, "trading_live", live_strategy_id)
+      assert linked.live_strategy_active == true
+      assert linked.live_unlinked_at == nil
+      assert Enum.map(linked.tags, & &1.name) == ["keep-me"]
+    end
+
+    test "a version moved to quarantine by hand before the unlink is restored too" do
+      {version, live_strategy_id} = unlinked_version_fixture()
+      {:ok, linked} = Sim.link_live_strategy(version, "trading_live", live_strategy_id)
+      {:ok, demoted} = Sim.downgrade_strategy_version(linked, "quarantine")
+      {:ok, unlinked} = Sim.unlink_live_strategy(demoted)
+
+      assert {:ok, relinked} = Sim.link_live_strategy(unlinked, "trading_live", live_strategy_id)
+      assert relinked.lifecycle_stage == "test_portfolio"
+    end
+
+    test "a stale struct can't bring back a version retired since it was loaded" do
+      {stale, live_strategy_id} = unlinked_version_fixture()
+      {:ok, _retired} = Sim.downgrade_strategy_version(stale, "retired")
+
+      assert {:error, :invalid_transition} =
+               Sim.link_live_strategy(stale, "trading_live", live_strategy_id)
+
+      assert Sim.get_strategy_version!(stale.id).lifecycle_stage == "retired"
+    end
+
     test "re-linking is refused without the retired-live tag, or once retired" do
       {version, live_strategy_id} = unlinked_version_fixture()
       {:ok, untagged} = Sim.put_strategy_version_tags(version, [])
