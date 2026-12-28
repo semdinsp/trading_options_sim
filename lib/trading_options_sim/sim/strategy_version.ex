@@ -307,20 +307,25 @@ defmodule TradingOptionsSim.Sim.StrategyVersion do
   end
 
   @doc """
-  Records a link to a `live_strategy_app`'s own strategy record —
-  `lifecycle_stage` stays `test_portfolio`, same "marker, not a stage
-  advance" pattern `trading_system.promote_strategy_version(version,
-  "live")` uses for `trading_live_linked_at`. Called by
+  Records a link to a `live_strategy_app`'s own strategy record. Linking
+  puts the version in `test_portfolio`; there is no "live" stage:
+  same "marker, not a stage advance" pattern
+  `trading_system.promote_strategy_version(version, "live")` uses for
+  `trading_live_linked_at`. Called by
   `Sim.link_live_strategy/3`, which the pulling app's own promotion flow
   invokes after it has already built its local record — see plan §4.
   """
   def link_live_strategy_changeset(strategy_version, attrs) do
-    cast(strategy_version, attrs, [
+    strategy_version
+    |> cast(attrs, [
+      :lifecycle_stage,
       :live_strategy_app,
       :live_strategy_id,
       :live_strategy_active,
-      :live_linked_at
+      :live_linked_at,
+      :live_unlinked_at
     ])
+    |> validate_inclusion(:lifecycle_stage, @lifecycle_stages)
   end
 
   @doc """
