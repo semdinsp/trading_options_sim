@@ -835,6 +835,33 @@ defmodule TradingOptionsSim.ComboMonitorTest do
 
       assert reason =~ "multi_leg"
     end
+
+    test "a long_straddle with a time stop is refused for multi_leg only" do
+      {:ok, version} =
+        version_fixture()
+        |> Ecto.Changeset.change(
+          direction: "long",
+          option_leg_config: %{
+            "expiry_selection" => "dte_target",
+            "dte_target" => 90,
+            "multi_leg" => %{"structure" => "long_straddle"}
+          },
+          params: %{
+            "max_hold_sessions" => 10,
+            "risk_controls" => %{
+              "method" => "percent_of_entry",
+              "stop_loss_percent" => 30,
+              "take_profit_percent" => 30
+            }
+          }
+        )
+        |> Repo.update()
+
+      assert {:error, {:not_promotable, [reason]}} =
+               TradingOptionsSim.Sim.PromotionExport.build(version.id)
+
+      assert reason =~ "multi_leg"
+    end
   end
 
   describe "SimActivator" do

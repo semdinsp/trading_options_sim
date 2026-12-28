@@ -58,10 +58,12 @@ defmodule TradingOptionsSim.Sim.PromotionExport do
       (`StrategyVersion.params_errors/1`).
     * an `"atr"` risk_controls method: trading_live has no ATR source
       for option stops yet, so it would run the 5%/10% default.
-    * `params["max_hold_sessions"]`: trading_live has that time stop for
-      set strategies only, so an option strategy would drop it silently.
     * a multi-leg combo (`option_leg_config.multi_leg`): trading_live
       executes single-leg options only.
+
+  `params["max_hold_sessions"]` is exported unchanged: trading_live runs
+  that time stop on option strategies since its PR #470 (2026-12-28), and
+  like `StrategyVersion.params_errors/1` takes only a positive integer.
 
   `"volatility_multiple"` versions are exported: both apps size them on
   `run_premium_daily_vol` from `TradingCore.Options.Derived` at the entry
@@ -107,7 +109,7 @@ defmodule TradingOptionsSim.Sim.PromotionExport do
 
     missing ++
       StrategyVersion.params_errors(params) ++
-      atr_reasons(params) ++ max_hold_reasons(params)
+      atr_reasons(params)
   end
 
   # trading_live has no ATR source for option stops, and TradingCore
@@ -119,15 +121,6 @@ defmodule TradingOptionsSim.Sim.PromotionExport do
     ]
 
   defp atr_reasons(_params), do: []
-
-  defp max_hold_reasons(params) do
-    if TradingOptionsSim.HoldLimit.max_sessions(%{params: params}),
-      do: [
-        "max_hold_sessions: trading_live has no time stop for option strategies yet, " <>
-          "so it would hold past the limit this version was tested with"
-      ],
-      else: []
-  end
 
   # trading_live executes single-leg options only (no comboLegs in
   # tws_api), so a combo would arrive there as a malformed single leg.

@@ -118,6 +118,20 @@ defmodule TradingOptionsSimWeb.Api.StrategyVersionControllerTest do
       assert body["session_evidence"] == []
     end
 
+    test "exports max_hold_sessions unchanged on a single-leg version", %{conn: conn} do
+      version = export_version()
+      params = Map.put(version.params, "max_hold_sessions", 10)
+      {:ok, _} = Repo.update(Ecto.Changeset.change(version, params: params))
+
+      body =
+        conn
+        |> token_conn(["strategies:read"])
+        |> get(~p"/api/v1/versions/#{version.id}/promotion_export")
+        |> json_response(200)
+
+      assert body["params"] == params
+    end
+
     test "requires strategies:read", %{conn: conn} do
       version = export_version()
 
