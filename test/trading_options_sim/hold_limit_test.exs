@@ -1,19 +1,20 @@
 defmodule TradingOptionsSim.HoldLimitTest do
   use ExUnit.Case, async: true
 
+  alias TradingCore.MarketHours
   alias TradingOptionsSim.HoldLimit
   alias TradingOptionsSim.Sim.StrategyVersion
 
-  describe "sessions_held/2" do
+  describe "TradingCore.MarketHours.sessions_held/2, which the time stop counts by" do
     # Thursday 2026-12-24 10:00 ET; Friday the 25th is a holiday.
     @entered ~U[2026-12-24 15:00:00Z]
 
     test "counts US sessions whose open has passed, skipping weekends and holidays" do
-      assert HoldLimit.sessions_held(@entered, ~U[2026-12-24 20:59:00Z]) == 0
-      assert HoldLimit.sessions_held(@entered, ~U[2026-12-25 18:00:00Z]) == 0
-      assert HoldLimit.sessions_held(@entered, ~U[2026-12-28 14:29:00Z]) == 0
-      assert HoldLimit.sessions_held(@entered, ~U[2026-12-28 14:30:00Z]) == 1
-      assert HoldLimit.sessions_held(@entered, ~U[2026-12-29 14:30:00Z]) == 2
+      assert MarketHours.sessions_held(@entered, ~U[2026-12-24 20:59:00Z]) == 0
+      assert MarketHours.sessions_held(@entered, ~U[2026-12-25 18:00:00Z]) == 0
+      assert MarketHours.sessions_held(@entered, ~U[2026-12-28 14:29:00Z]) == 0
+      assert MarketHours.sessions_held(@entered, ~U[2026-12-28 14:30:00Z]) == 1
+      assert MarketHours.sessions_held(@entered, ~U[2026-12-29 14:30:00Z]) == 2
     end
   end
 
