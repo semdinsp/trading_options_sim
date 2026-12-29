@@ -299,11 +299,36 @@ defmodule TradingOptionsSim.SimTest do
       assert unlinked.lifecycle_stage == "quarantine"
     end
 
-    test "a different live record or app can't link a version retired from live" do
-      {version, live_strategy_id} = unlinked_version_fixture()
+    test "another live copy linking after the last one unlinked undoes the retirement" do
+      {version, copy_a} = unlinked_version_fixture()
+      copy_b = Ecto.UUID.generate()
 
-      assert {:error, :invalid_transition} =
-               Sim.link_live_strategy(version, "trading_live", Ecto.UUID.generate())
+      # Both copies run, A stops (the link moves to B), then B stops.
+      {:ok, _} = Sim.link_live_strategy(version, "trading_live", copy_a)
+      {:ok, on_b} = Sim.link_live_strategy(version, "trading_live", copy_b)
+      {:ok, unlinked} = Sim.unlink_live_strategy(on_b)
+      assert unlinked.live_strategy_id == copy_b
+      assert unlinked.lifecycle_stage == "quarantine"
+
+      assert {:ok, relinked} = Sim.link_live_strategy(unlinked, "trading_live", copy_a)
+      assert relinked.lifecycle_stage == "test_portfolio"
+      assert relinked.live_strategy_id == copy_a
+      assert relinked.live_strategy_active == true
+      assert relinked.live_unlinked_at == nil
+      assert DateTime.compare(relinked.live_linked_at, unlinked.live_linked_at) == :gt
+      assert relinked.test_portfolio_at == ~U[2026-10-17 21:00:00Z]
+      assert Enum.map(relinked.tags, & &1.name) == ["keep-me"]
+
+      # And back again: A stops, B starts.
+      assert {:ok, unlinked} = Sim.unlink_live_strategy(relinked)
+      assert unlinked.lifecycle_stage == "quarantine"
+      assert {:ok, back_on_b} = Sim.link_live_strategy(unlinked, "trading_live", copy_b)
+      assert back_on_b.lifecycle_stage == "test_portfolio"
+      assert back_on_b.live_strategy_id == copy_b
+    end
+
+    test "a different app can't link a version retired from live" do
+      {version, live_strategy_id} = unlinked_version_fixture()
 
       assert {:error, :invalid_transition} =
                Sim.link_live_strategy(version, "other_app", live_strategy_id)
@@ -348,6 +373,9 @@ defmodule TradingOptionsSim.SimTest do
 
       assert {:error, :invalid_transition} =
                Sim.link_live_strategy(demoted, "trading_live", live_strategy_id)
+
+      assert {:error, :invalid_transition} =
+               Sim.link_live_strategy(demoted, "trading_live", Ecto.UUID.generate())
 
       assert Sim.get_strategy_version!(version.id).lifecycle_stage == "quarantine"
     end

@@ -568,9 +568,11 @@ defmodule TradingOptionsSim.Sim do
   calls in here).
 
   `trading_live` unlinks a strategy when it is deactivated and links it
-  again when it is reactivated. So a `quarantine` version tagged
-  `"retired-live"` is also accepted when the *same* live record links
-  again: it is trading live, so it goes back to `test_portfolio` (with its
+  again when it is reactivated. It can hold several live copies of one
+  version, and only the last copy to stop unlinks, so the copy that starts
+  again may not be the one linked last. So an unlinked `quarantine` version
+  tagged `"retired-live"` is also accepted from any record of the *same
+  app*: it is trading live, so it goes back to `test_portfolio` (with its
   original `test_portfolio_at`), even if someone moved it to quarantine by
   hand before the unlink. Any other version outside `test_portfolio` is
   refused.
@@ -586,7 +588,7 @@ defmodule TradingOptionsSim.Sim do
       version = id |> lock_strategy_version!() |> Repo.preload(:tags)
       retired_tag = Enum.find(version.tags, &(&1.name == @retired_live_tag))
 
-      with :ok <- check_linkable(version, retired_tag, live_strategy_app, live_strategy_id),
+      with :ok <- check_linkable(version, retired_tag, live_strategy_app),
            {:ok, linked} <-
              version
              |> StrategyVersion.link_live_strategy_changeset(%{
@@ -613,23 +615,20 @@ defmodule TradingOptionsSim.Sim do
     Repo.one!(from v in StrategyVersion, where: v.id == ^id, lock: "FOR NO KEY UPDATE")
   end
 
-  defp check_linkable(%StrategyVersion{lifecycle_stage: "test_portfolio"}, _tag, _app, _id),
-    do: :ok
+  defp check_linkable(%StrategyVersion{lifecycle_stage: "test_portfolio"}, _tag, _app), do: :ok
 
   defp check_linkable(
          %StrategyVersion{
            lifecycle_stage: "quarantine",
            live_strategy_app: app,
-           live_strategy_id: id,
            live_strategy_active: false
          },
          %Tag{},
-         app,
-         id
+         app
        ),
        do: :ok
 
-  defp check_linkable(%StrategyVersion{}, _tag, _app, _id), do: {:error, :invalid_transition}
+  defp check_linkable(%StrategyVersion{}, _tag, _app), do: {:error, :invalid_transition}
 
   defp remove_retired_live_tag(version, nil), do: {:ok, version}
 
@@ -668,7 +667,7 @@ defmodule TradingOptionsSim.Sim do
   `live_unlinked_at`). The automatic retirement jobs skip any version
   with a `live_strategy_id`, which unlinking keeps, so it is not retired
   for losing. All three changes commit together or not at all.
-  `link_live_strategy/3` undoes them if the same live record links again.
+  `link_live_strategy/3` undoes them if the same live app links again.
   """
   @spec unlink_live_strategy(StrategyVersion.t()) ::
           {:ok, StrategyVersion.t()} | {:error, :not_linked} | {:error, Ecto.Changeset.t()}
