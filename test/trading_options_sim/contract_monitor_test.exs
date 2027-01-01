@@ -53,7 +53,9 @@ defmodule TradingOptionsSim.ContractMonitorTest do
         days_of_week: [1, 2, 3, 4, 5, 6, 7],
         # Not "US_EQUITIES" (the default): that market's holiday calendar
         # would close this session whenever the suite runs on a holiday.
-        market: "TEST"
+        market: "TEST",
+        # The default of 11 would block entries from 23:49 UTC.
+        close_before_minutes: 0
       })
       |> TradingOptionsSim.Repo.insert()
 
@@ -572,7 +574,9 @@ defmodule TradingOptionsSim.ContractMonitorTest do
           days_of_week: [1, 2, 3, 4, 5, 6, 7],
           # Not "US_EQUITIES" (the default): that market's holiday calendar
           # would close this session whenever the suite runs on a holiday.
-          market: "TEST"
+          market: "TEST",
+          # The default of 11 would block entries from 23:49 UTC.
+          close_before_minutes: 0
         })
         |> TradingOptionsSim.Repo.insert()
 
